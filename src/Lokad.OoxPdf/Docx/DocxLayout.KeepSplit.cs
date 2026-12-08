@@ -557,7 +557,7 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken, bool allowLegacyTableKeepFlow, out bool flowsThroughLegacyTable,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, int? pageCount = null,
         bool scaleMinimumBodyAdvances = false, bool fitStandaloneBodyPictures = false, bool allowJustifiedSpaceCompression = false,
-        bool unobstructedBodyFlow = false, bool allowSpacedDisplayWrap = false)
+        bool unobstructedBodyFlow = false, bool allowSpacedDisplayWrap = false, double? physicalPageWidth = null)
     {
         flowsThroughLegacyTable = false;
         bool canFlowThroughTable = allowLegacyTableKeepFlow && IsPlainKeepChainParagraph(paragraph);
@@ -654,7 +654,7 @@ internal sealed partial class DocxLayoutEngine
                 cancellationToken, pageNumber, pageCount: pageCount, paragraphSpacingScale,
                 adjustAlignedMinimumMargins: true, alignedMinimumAvailableHeight: Math.Max(0d, remainingHeight),
                 allowAutomaticMinimumGridPlacement: allowAutomaticMinimumGridPlacement,
-                mathEquations: mathEquations);
+                mathEquations: mathEquations, physicalPageWidth: physicalPageWidth);
             if (canFlowThroughTable && frame.RowHeights[0] <= remainingHeight &&
                 TryMeasureFullyLinkedExactTable(table, frame.RowHeights, cancellationToken, out double tableHeight))
             {

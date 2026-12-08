@@ -2018,13 +2018,14 @@ internal sealed partial class DocxLayoutEngine
         bool anchorAuthoredCellText = true,
         IReadOnlyList<DocxPageNumber?>? headerSourcePages = null,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null,
-        double? physicalPageRight = null, double? physicalBodyHeight = null,
+        double? physicalPageWidth = null, bool fitLaterColumnToPaper = false, double? physicalBodyHeight = null,
         bool isNestedInCell = false, bool fitStandalonePictures = false, bool separateNestedBorders = false,
         bool separateBodyRows = false)
     {
         DocxResolvedTableGrid ordinaryGrid = ResolveTableGrid(table, x, availableWidth, paragraphSpacingScale,
             textMeasurer, defaultTabStopPoints, pageNumber, pageCount, commentMarkerLabels, mathEquations,
-            cancellationToken, anchorAuthoredCellText, headerSourcePages, physicalPageRight, isNestedInCell, fitStandalonePictures);
+            cancellationToken, anchorAuthoredCellText, headerSourcePages, physicalPageWidth, fitLaterColumnToPaper,
+            isNestedInCell, fitStandalonePictures);
         DocxSeparatedTableBorder? separatedBorder = null;
         DocxResolvedTableGrid grid = ordinaryGrid;
         bool separateBorders = isNestedInCell ? separateNestedBorders :
@@ -2338,7 +2339,8 @@ internal sealed partial class DocxLayoutEngine
         int? pageCount, IReadOnlyDictionary<string, string>? commentMarkerLabels,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
         CancellationToken cancellationToken, bool anchorAuthoredCellText,
-        IReadOnlyList<DocxPageNumber?>? headerSourcePages, double? physicalPageRight, bool isNestedInCell, bool fitStandalonePictures)
+        IReadOnlyList<DocxPageNumber?>? headerSourcePages, double? physicalPageWidth, bool fitLaterColumnToPaper,
+        bool isNestedInCell, bool fitStandalonePictures)
     {
         // W6-a1: fixed table geometry joins scaled space (fixed lengths times the layout
         // scale) so the uniform shift-composition maps frames like body text. Percent and
@@ -2480,7 +2482,8 @@ internal sealed partial class DocxLayoutEngine
         if (resolvedColumns.Length > 1 && TryHonorNoWrapWidthFloors(resolvedColumns, textMeasurer))
             return new DocxResolvedTableGrid(gridX, targetTableWidth, resolvedColumns, 1d, resolvedColumns)
             { FitsNestedPictures = fitsNestedPictures };
-        if (physicalPageRight is { } right && alignToLeading && gridX >= 0d && gridX + targetTableWidth > right + 0.001d &&
+        if (fitLaterColumnToPaper && physicalPageWidth is { } right &&
+            alignToLeading && gridX >= 0d && gridX + targetTableWidth > right + 0.001d &&
             table.LayoutValue is null or "autofit" && !table.HasFloatingPosition &&
             table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Dxa && textMeasurer is { } measurer &&
             TryFitColumnGrid(right - gridX, measurer) is { } fitted)
@@ -2614,6 +2617,33 @@ internal sealed partial class DocxLayoutEngine
                 ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, fixedScale);
         }
 
+        bool IsRegularAutoFitWidthRow(DocxTableRow row, int columnCount) =>
+            row.GridBefore == 0 && !row.HasHorizontalMerge && row.Cells.Count == columnCount &&
+            table.ResolveCellSpacing(row) is not > 0d;
+
+        bool UsesSavedOverwideAutoFitGrid(int columnCount, double preferredTableWidth)
+        {
+            if (physicalPageWidth is not { } paperWidth || preferredTableWidth <= paperWidth ||
+                table is not { LayoutValue: null or "autofit", HasExplicitGrid: true, HasFloatingPosition: false,
+                    EffectivePreferredWidth: (DocxTableWidthKind.Dxa, > 0d) } ||
+                Math.Abs(gridTableWidth - preferredTableWidth) > .001d || gridPoints.Any(width => width <= 0d))
+                return false;
+
+            foreach (var row in table.Rows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsRegularAutoFitWidthRow(row, columnCount)) return false;
+                foreach (var cell in row.Cells)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (cell is not { GridSpan: 1, HasVerticalMerge: false, NoWrapAffectsLayout: false,
+                            PreferredWidthKind: DocxTableWidthKind.Dxa, PreferredWidthPoints: > 0d }) return false;
+                }
+            }
+
+            return table.Rows.Count > 0;
+        }
+
         double[]? ResolveAutoFitWidthsFromCells(int columnCount)
         {
             if (table is not { LayoutValue: null or "autofit", HasExplicitGrid: true, HasFloatingPosition: false,
@@ -2625,8 +2655,7 @@ internal sealed partial class DocxLayoutEngine
             foreach (var row in table.Rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (row.GridBefore != 0 || row.HasHorizontalMerge || row.Cells.Count != columnCount ||
-                    table.ResolveCellSpacing(row) is > 0d) return null;
+                if (!IsRegularAutoFitWidthRow(row, columnCount)) return null;
 
                 for (int column = 0; column < columnCount; column++)
                 {
@@ -2668,6 +2697,12 @@ internal sealed partial class DocxLayoutEngine
                     ? Enumerable.Repeat(preferredTableWidth / inferredColumnCount, inferredColumnCount).ToArray()
                     : gridPoints;
             }
+
+            // Word can retain saved content-fitted tracks when an absolute
+            // AutoFit table exceeds the entire sheet. Fitting tables can
+            // recompute their tracks even if the grid and width agree.
+            if (UsesSavedOverwideAutoFitGrid(columnCount, preferredTableWidth))
+                return gridPoints;
 
             if (ResolveAutoFitWidthsFromCells(columnCount) is { } authoredWidths)
             {

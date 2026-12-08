@@ -812,6 +812,49 @@ internal static class DocxTablesLayoutTests
         }
     }
 
+    public static void DocxAbsoluteAutoFitTableUsesSavedGridToKeepContentTogether()
+    {
+        const string token = "ABCDEFGHIJKL";
+        var first = new DocxTableRow([Cell("First", 64d), Cell(token, 56d)], null);
+        var second = new DocxTableRow([Cell("Second", 64d), Cell("Right", 56d)], null);
+        var table = new DocxTable("autofit", [38d, 82d], [first, second])
+        {
+            PreferredWidthPoints = 120d, PreferredWidthType = "dxa", PreferredWidthValue = "2400"
+        };
+        foreach (string? mode in new string?[] { null, "autofit" })
+        {
+            var regularRow = Layout(table with { LayoutValue = mode }, canvasWidth: 200d)[0];
+            TestAssert.Equal(64d, regularRow.Cells[0].Width);
+            TestAssert.Equal(56d, regularRow.Cells[1].Width);
+            var rows = Layout(table with { LayoutValue = mode }, canvasWidth: 115d);
+            TestAssert.Equal(2, rows.Length);
+            foreach (var row in rows)
+            {
+                TestAssert.Equal(38d, row.Cells[0].Width);
+                TestAssert.Equal(82d, row.Cells[1].Width);
+                TestAssert.Equal(38d, row.Cells[1].X - row.Cells[0].X);
+            }
+            TestAssert.Equal(token, rows[0].Cells[1].TextLines.Single().Text.TrimEnd());
+        }
+
+        var fixedRow = Layout(table with { LayoutValue = "fixed" }, canvasWidth: 115d)[0];
+        TestAssert.Equal(64d, fixedRow.Cells[0].Width);
+        TestAssert.Equal(56d, fixedRow.Cells[1].Width);
+        TestAssert.True(fixedRow.Cells[1].TextLines.Count > 1, "The narrower fixed track wraps the token.");
+
+        static DocxTableCell Cell(string text, double width) =>
+            new([DocxTests.CreateDocxLayoutParagraph(text, 10d, 12d)], null, null, null, null, [],
+                DocxTableCellMargins.Empty with { LeftPoints = 2d, RightPoints = 2d },
+                PreferredWidthPoints: width, PreferredWidthValue: (width * 20d).ToString(CultureInfo.InvariantCulture),
+                PreferredWidthType: "dxa");
+
+        static DocxTableRowLayout[] Layout(DocxTable input, double canvasWidth) =>
+            new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(DocxTests.CreateLayoutTestDocument([new DocxTableElement(input)]) with { PageWidthPoints = canvasWidth },
+                    new DocxTests.FamilyWidthTextMeasurer(), default)
+                .Pages.Single().Items.OfType<DocxTableRowLayout>().ToArray();
+    }
+
     public static void DocxAutoFitTableMeasuresZeroAdvanceFallbackOncePerGrid()
     {
         const int rowCount = 12;

@@ -2315,7 +2315,8 @@ internal sealed partial class DocxLayoutEngine
             double keptBefore = ResolveParagraphSpacingProfile(null, kept, 0d, 1d).AppliedBeforeSpacing;
             double keptHeight = keptBefore + EstimateKeepChainHeight(document.BodyElements, [end + 1], kept,
                 right.Width, textMeasurer, defaultTabStopPoints, CurrentPageNumber(), 1d, scaleExactBodyAdvances: false,
-                remaining, freshHeight, allowAutomaticMinimumGridPlacement: false, cancellationToken, false, out _);
+                remaining, freshHeight, allowAutomaticMinimumGridPlacement: false, cancellationToken, false, out _,
+                physicalPageWidth: incoming.Width);
             if (FitsLineAdvance(keptHeight, remaining) || !FitsLineAdvance(keptHeight, freshHeight))
                 return null;
 
@@ -3243,7 +3244,7 @@ internal sealed partial class DocxLayoutEngine
                         allowAutomaticMinimumGridPlacement: page.ColumnFrames.Count <= 1,
                         mathEquations: mathEquations,
                         headerSourcePages: headerSourcePages, cellWrapClearances: cellWrapClearances,
-                        physicalPageRight: activeColumnIndex > 0 ? page.Width : null,
+                        physicalPageWidth: page.Width, fitLaterColumnToPaper: activeColumnIndex > 0,
                         physicalBodyHeight: page.ColumnFrames.Count > 1 ? page.Height - page.MarginTop - page.MarginBottom : null,
                         separateBodyRows: !hasTableWrap && noteAdmission is null &&
                             inFlightNotes.Count == 0 && !HasStaticSectionContent(page.PageSettings));
@@ -3451,7 +3452,8 @@ internal sealed partial class DocxLayoutEngine
                         fitStandaloneBodyPictures: page.ColumnFrames.Count == 1,
                         allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
                         unobstructedBodyFlow: ResolveBodyWrapBands() is null,
-                        allowSpacedDisplayWrap: AllowsSpacedDisplayWrap());
+                        allowSpacedDisplayWrap: AllowsSpacedDisplayWrap(),
+                        physicalPageWidth: page.Width);
                     if (startsKeepChain && FindKeptFollowingRectangle(keepBlocks) is
                             { WrapExclusionHeight: double rectangleHeight } followingRectangle &&
                         CanRehomeOwnWrapRectangle(keepHeight + rectangleHeight, keepBottom))
