@@ -482,7 +482,7 @@ internal sealed partial class PptxRenderer
         bool strictClip = ClipsTextVerticalOverflow(frame.BodyProperties.VerticalOverflow);
         bool cullOutOfFrameLines = frame.BodyProperties.VerticalOverflow == PptxTextVerticalOverflow.Clip;
         bool chunksOrdinaryWrappedWords = allowWrapping && frame.Orientation == PptxTextOrientation.Horizontal &&
-            UsesOrdinaryTopAnchoredSlideTextFrame(frame);
+            UsesOrdinaryTopAnchoredSlideTextFrame(frame, allowExplicitNoWarp: true);
         bool clipFullLines = cullOutOfFrameLines && frame.BodyProperties.VerticalAnchor == TextVerticalAnchor.Top &&
             UsesOrdinaryRectangularTextFlow(frame) && frame.Paragraphs.All(UsesOrdinaryLineSpacing);
         bool usesImplicitTableCellClip = frame.TableRowIndex.HasValue &&

@@ -2375,7 +2375,22 @@ internal static class PptxTextSpacingTests
             string.Concat(shows.Select(show => show.Text)).Replace(" ", string.Empty, StringComparison.Ordinal));
         TestAssert.True(shows.Length > 2, "The overwide word should paint in multiple chunks after the first short line.");
 
-        static PdfPage Render(int width, string wrap, bool hardBreak = false, string? latinLineBreak = null)
+        int rightEdgeX = (int)automatic.Width - 122 - 8;
+        PdfPage edgeOmittedWarp = Render(122, wrap: "square", x: rightEdgeX);
+        PdfPage edgeExplicitBreak = Render(122, wrap: "square", hardBreak: true, x: rightEdgeX);
+        PdfPage edgeNoWarp = Render(122, wrap: "square", x: rightEdgeX, textWarp: "textNoShape");
+        TestAssert.Equal(edgeExplicitBreak.Content, edgeOmittedWarp.Content);
+        TestAssert.Equal(edgeOmittedWarp.Content, edgeNoWarp.Content);
+        PortableRenderingTests.ReadPaintedSourceLabel(edgeNoWarp, "abantidisestablishmentarian");
+
+        PdfPage edgeActiveWarp = Render(122, wrap: "square", x: rightEdgeX, textWarp: "textArchUp");
+        var unchunked = DocxCommentsTests.ReadEmbeddedGlyphTextShows(edgeActiveWarp)
+            .Single(show => show.Text == "antidisestablishmentarian");
+        TestAssert.True(unchunked.X + unchunked.Font.MeasureTextPoints(unchunked.Text, unchunked.Size) > edgeActiveWarp.Width,
+            "An active warp preset retains the unchunked fallback at the slide edge.");
+
+        static PdfPage Render(int width, string wrap, bool hardBreak = false, string? latinLineBreak = null,
+            int x = 10, string? textWarp = null)
         {
             const string Word = "antidisestablishmentarian";
             string runProperties = """<a:rPr lang="en-US" sz="2400" kern="0"><a:latin typeface="Arial"/></a:rPr>""";
@@ -2383,6 +2398,7 @@ internal static class PptxTextSpacingTests
                 ? $"<a:r>{runProperties}<a:t xml:space=\"preserve\">ab </a:t></a:r><a:br/><a:r>{runProperties}<a:t>{Word}</a:t></a:r>"
                 : $"<a:r>{runProperties}<a:t>ab {Word}</a:t></a:r>";
             string paragraphFlag = latinLineBreak is null ? "" : $" latinLnBrk=\"{latinLineBreak}\"";
+            string warp = textWarp is null ? "" : $"""<a:prstTxWarp prst="{textWarp}"/>""";
             using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
             {
                 ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
@@ -2392,8 +2408,8 @@ internal static class PptxTextSpacingTests
                 ["ppt/slides/slide1.xml"] = $$"""
                     <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                       <p:cSld><p:spTree><p:sp>
-                        <p:spPr><a:xfrm><a:off x="127000" y="127000"/><a:ext cx="{{width * 12700}}" cy="609600"/></a:xfrm><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>
-                        <p:txBody><a:bodyPr anchor="t" wrap="{{wrap}}" lIns="0" rIns="0" tIns="0" bIns="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>
+                        <p:spPr><a:xfrm><a:off x="{{x * 12700}}" y="127000"/><a:ext cx="{{width * 12700}}" cy="609600"/></a:xfrm><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>
+                        <p:txBody><a:bodyPr anchor="t" wrap="{{wrap}}" lIns="0" rIns="0" tIns="0" bIns="0">{{warp}}<a:noAutofit/></a:bodyPr><a:lstStyle/>
                           <a:p><a:pPr algn="l"{{paragraphFlag}}><a:lnSpc><a:spcPct val="100000"/></a:lnSpc><a:buNone/></a:pPr>{{runs}}</a:p>
                         </p:txBody>
                       </p:sp></p:spTree></p:cSld>

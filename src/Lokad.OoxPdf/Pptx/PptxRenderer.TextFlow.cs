@@ -830,7 +830,8 @@ internal sealed partial class PptxRenderer
         (HasAbsentAutofit(frame.BodyProperties) || HasNoAutoFit(frame.BodyProperties)) &&
         (string?)frame.Shape.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") == "rect";
 
-    private static bool UsesOrdinaryTopAnchoredSlideTextFrame(PptxTextFrameModel frame, bool allowTranslationGroup = false) =>
+    private static bool UsesOrdinaryTopAnchoredSlideTextFrame(PptxTextFrameModel frame,
+        bool allowTranslationGroup = false, bool allowExplicitNoWarp = false) =>
         UsesOrdinaryRectangularTextFrame(frame) &&
         frame.InheritedPlaceholderCount == 0 &&
         frame.Shape.Name == PresentationNamespace + "sp" &&
@@ -838,7 +839,8 @@ internal sealed partial class PptxRenderer
             allowTranslationGroup && !IsPlaceholder(frame.Shape) &&
             PptxSceneBuilder.IsInSlideShapeTree(frame.Shape, allowTranslationGroups: true, requireAuthoredGroupExtents: true)) &&
         frame.Shape.Document?.Root?.Name == PresentationNamespace + "sld" &&
-        frame.TextBody.Element(DrawingNamespace + "bodyPr")?.Element(DrawingNamespace + "prstTxWarp") is null &&
+        (frame.TextBody.Element(DrawingNamespace + "bodyPr")?.Element(DrawingNamespace + "prstTxWarp") is not { } warp ||
+            allowExplicitNoWarp && OoxXml.TrimXmlToken((string?)warp.Attribute("prst")) == "textNoShape") &&
         frame.BodyProperties is
         {
             VerticalAnchor: TextVerticalAnchor.Top, AnchorCenter: not true, RightToLeftColumns: false,
