@@ -655,6 +655,7 @@ internal sealed partial class DocxLayoutEngine
         int sectionFirstPageNumber = 1;
         int pageSectionFirstPageNumber = 1;
         int bodyFlowPageCount = 0;
+        Dictionary<int, DocxSectionLayoutProperties>? bodySectionTotalOwners = null;
 
         IReadOnlyDictionary<int, DocxEffectiveSectionSettings> sectionSettingsByElementIndex = BuildEffectiveSectionSettings(document, out DocxEffectiveSectionSettings finalSectionSettings, cancellationToken);
         if (OoxConversionBudget.Current is { Memory: not null } budget)
@@ -3261,6 +3262,13 @@ internal sealed partial class DocxLayoutEngine
             }
 
             DocxParagraph paragraph = paragraphElement.Paragraph;
+            if (paragraphSpacingScale == 1d && textMeasurer is not null &&
+                paragraph.FieldReferences.Any(static field => field.CanUpdateSectionPages))
+            {
+                // A shared page keeps its outgoing static stories, while this
+                // paragraph already belongs to the incoming source section.
+                (bodySectionTotalOwners ??= [])[elementIndex] = activeSectionSettings.SectionProperties;
+            }
             DocxEffectiveParagraphProperties effective = paragraph.EffectiveProperties;
             if (balancedColumnPlan is { RightStartLineIndex: 0 } transition && transition.RightStartBlockIndex == elementIndex &&
                 activeColumnIndex == 0)
@@ -5077,9 +5085,14 @@ internal sealed partial class DocxLayoutEngine
         }
         OoxConversionBudget.Current?.AdmitDocxLayoutPages(pagesWithRelatedStories.Length);
         cancellationToken.ThrowIfCancellationRequested();
+        Dictionary<DocxSectionLayoutProperties, (int First, int Last)>? sectionPageSpans = null;
+        if (bodySectionTotalOwners is not null && textMeasurer is not null)
+            BindBodySectionPageTotals(document.BodyElements, pagesWithRelatedStories, bodySectionTotalOwners,
+                textMeasurer, cancellationToken, ref sectionPageSpans);
         var staticContent = AddStaticContent(pagesWithRelatedStories, knownPageCount ?? pagesWithRelatedStories.Length,
             textMeasurer, defaultTabStopPoints, paragraphSpacingScale, unscaledTextMeasurer, cancellationToken, mathEquations,
-            placedPositionedStories, allowClearBodyFooterFramePaint: document.FloatingDrawings.Count == 0);
+            placedPositionedStories, allowClearBodyFooterFramePaint: document.FloatingDrawings.Count == 0,
+            sectionPageSpans: sectionPageSpans);
         DocxLayoutPage[] pagesWithStaticText = staticContent.Pages.ToArray();
         IReadOnlyDictionary<int, double> footerContentTopByPage = staticContent.FooterContentTopByPage;
         var floatingDrawings = CreateFloatingDrawingLayouts(document, pagesWithStaticText, textMeasurer, defaultTabStopPoints,

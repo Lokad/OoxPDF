@@ -1617,6 +1617,8 @@
     "=DocxSharedSectionPagesAdoptIncomingGridAndDefaultStories",
     "DocxSectionStartsKeepPictureAndTableContentOnOwnedPages",
     "=DocxCompleteContinuousSectionsOmitOnlyTheFallbackWarning",
+    "=DocxStaticSectionTotalKeepsItsSlotBetweenPageFields",
+    "=DocxBodySectionTotalFollowsItsSourceOnASharedSheet",
     "=DocxContinuousSectionRestartsWhenItsFirstPositionedTableMoves",
     "=DocxContinuousSectionRestartsWhenItsFirstInlinePictureMoves",
     "=DocxContinuousSectionRestartsWhenItsFirstSquareAnchorOwnsAFreshPage",

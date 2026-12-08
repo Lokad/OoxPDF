@@ -1280,6 +1280,56 @@ internal static class DocxSectionNavigationTests
         static XElement Marker(string type) => new(W + "r", new XElement(W + "fldChar", new XAttribute(W + "fldCharType", type)));
     }
 
+    public static void DocxBodySectionTotalFollowsItsSourceOnASharedSheet()
+    {
+        foreach (var mode in Modes)
+        foreach (bool locked in new[] { false, true })
+        WithMutation("two-default", (parts, xml) =>
+        {
+            XElement body = xml.Root!.Element(W + "body")!;
+            XElement[] paragraphs = body.Elements(W + "p").ToArray();
+            XElement firstProperties = paragraphs[0].Element(W + "pPr")!;
+            XElement outgoing = firstProperties.Element(W + "sectPr")!;
+            XElement incoming = body.Element(W + "sectPr")!;
+            incoming.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
+            incoming.Elements(W + "headerReference").Remove();
+            AddFooter(parts, outgoing, "default", "OUTGOING FOOTER ", appendPage: true, lockSectionCount: false);
+            firstProperties.AddFirst(new XElement(W + "pageBreakBefore"));
+            paragraphs[0].AddBeforeSelf(new XElement(W + "p", Run("OPENING SHEET")));
+            paragraphs[0].Elements(W + "r").Remove();
+            paragraphs[0].Add(Run("OLD TOTAL "), Field(locked), Run(" LITERAL 7"));
+            paragraphs[1].Elements(W + "r").Remove();
+            paragraphs[1].Add(Run("NEW TOTAL "), Field(locked), Run(" LITERAL 7"));
+            for (int i = 3; i <= 4; i++)
+                incoming.AddBeforeSelf(new XElement(W + "p", new XElement(W + "pPr", new XElement(W + "pageBreakBefore")),
+                    Run($"CONTINUATION {i}")));
+        }, path =>
+        {
+            PdfPage[] pages = Render(path, mode);
+            TestAssert.Equal(4, pages.Length);
+            TestAssert.Contains("OPENING SHEET", Text(pages[0]));
+            string shared = Text(pages[1]);
+            TestAssert.Contains($"OLD TOTAL {(locked ? 7 : 2)} LITERAL 7", shared);
+            TestAssert.Contains($"NEW TOTAL {(locked ? 7 : 3)} LITERAL 7", shared);
+            TestAssert.Contains("OUTGOING FOOTER 2 OF 2", shared);
+            TestAssert.Contains("OUTGOING FOOTER 3 OF 3", Text(pages[2]));
+            TestAssert.Contains("CONTINUATION 4", Text(pages[3]));
+        });
+
+        static XElement Run(string text) => new(W + "r",
+            new XElement(W + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), text));
+
+        static XElement[] Field(bool locked) =>
+        [
+            Marker("begin", locked ? new XAttribute(W + "fldLock", "true") : null),
+            new(W + "r", new XElement(W + "instrText", new XAttribute(XNamespace.Xml + "space", "preserve"), " SECTIONPAGES ")),
+            Marker("separate"), Run("7"), Marker("end"),
+        ];
+
+        static XElement Marker(string type, XAttribute? locked = null) =>
+            new(W + "r", new XElement(W + "fldChar", new XAttribute(W + "fldCharType", type), locked));
+    }
+
     public static void DocxContinuousSectionRestartsWhenItsFirstPositionedTableMoves()
     {
         foreach (var mode in Modes)

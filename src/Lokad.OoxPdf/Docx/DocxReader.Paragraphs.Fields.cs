@@ -168,7 +168,7 @@ internal sealed partial class DocxReader
         return format;
     }
 
-    private static bool CanBindStaticSectionPageTotal(string? instruction)
+    private static bool CanBindSectionPageTotal(string? instruction)
     {
         ReadOnlySpan<char> code = instruction.AsSpan();
         int firstSwitch = code.IndexOf('\\');

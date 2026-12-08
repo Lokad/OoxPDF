@@ -204,10 +204,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   glyphs that fall wholly outside the sheet.
   Oversized headers and footers can lose lines at the sheet edge or overlap
   body text.
-- A plain `SECTIONPAGES` field at the end of a single-line header or footer
-  can update when the section's physical page span is known and the new
-  decimal total fits the same measured space in the existing font. Locked
-  fields and other layouts retain usable saved values.
+  - A plain `SECTIONPAGES` field in a direct body paragraph or a single-line
+    header or footer can update when the source section's physical page span
+    is known and the new decimal total has the same measured advance in the
+    existing font. Locked fields and other layouts retain usable saved values.
 - Stored `HYPERLINK` results can link to bookmarks and absolute HTTP(S) addresses.
   An authored anchor becomes a URI fragment. Supported switches include `\l`,
   `\o`, `\t` and `\n`. `REF <bookmark> \h` and `PAGEREF <bookmark> \h` can

@@ -142,23 +142,57 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static DocxStaticStoryLayoutResult BindStaticSectionPageTotal(DocxStaticStoryLayoutResult layout,
-        DocxLayoutPage page, IReadOnlyList<DocxLayoutPage> pages, IDocxTextMeasurer measurer, CancellationToken token,
+        DocxLayoutPage page, int physicalPage, IReadOnlyList<DocxLayoutPage> pages, IDocxTextMeasurer measurer, CancellationToken token,
         ref Dictionary<DocxSectionLayoutProperties, (int First, int Last)>? sectionPageSpans)
     {
-        if (layout is not { TextLines: [var line], InlineImages.Count: 0, InlineTextBoxes.Count: 0, TableRows.Count: 0 } ||
-            line.SourceParagraph is not { FieldReferences.Count: > 0, Shading: null, Hyperlinks.Count: 0, Revisions.Count: 0,
+        if (layout is not { TextLines: [var line], InlineImages.Count: 0, InlineTextBoxes.Count: 0, TableRows.Count: 0 })
+            return layout;
+        var bound = BindSectionPageTotal(line, page.SectionProperties, physicalPage, pages, measurer, token, ref sectionPageSpans);
+        return ReferenceEquals(bound, line) ? layout : layout with { TextLines = [bound] };
+    }
+
+    private static void BindBodySectionPageTotals(IReadOnlyList<DocxBodyElement> elements, DocxLayoutPage[] pages,
+        IReadOnlyDictionary<int, DocxSectionLayoutProperties> owners, IDocxTextMeasurer measurer, CancellationToken token,
+        ref Dictionary<DocxSectionLayoutProperties, (int First, int Last)>? sectionPageSpans)
+    {
+        for (int pageIndex = 0; pageIndex < pages.Length; pageIndex++)
+        {
+            var page = pages[pageIndex];
+            DocxLayoutItem[]? items = null;
+            for (int i = 0; i < page.Items.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (page.Items[i] is not DocxTextLineLayout { SourceBlockIndex: int block, SourceParagraph: not null } line ||
+                    !owners.TryGetValue(block, out var owner) ||
+                    elements[block] is not DocxParagraphElement source || !ReferenceEquals(line.SourceParagraph, source.Paragraph))
+                    continue;
+
+                var bound = BindSectionPageTotal(line, owner, pageIndex + 1, pages, measurer, token, ref sectionPageSpans);
+                if (!ReferenceEquals(bound, line))
+                    (items ??= page.Items.ToArray())[i] = bound;
+            }
+            if (items is not null)
+                pages[pageIndex] = page with { Items = items };
+        }
+    }
+
+    private static DocxTextLineLayout BindSectionPageTotal(DocxTextLineLayout line,
+        DocxSectionLayoutProperties owner, int physicalPage, IReadOnlyList<DocxLayoutPage> pages, IDocxTextMeasurer measurer,
+        CancellationToken token, ref Dictionary<DocxSectionLayoutProperties, (int First, int Last)>? sectionPageSpans)
+    {
+        if (line.SourceParagraph is not { FieldReferences.Count: > 0, Shading: null, Hyperlinks.Count: 0, Revisions.Count: 0,
                 BookmarkAnchors.Count: 0, CommentRanges.Count: 0, ListLabel: null, InlineReferences.Count: 0 } paragraph ||
             line.Segments.Count == 0)
-            return layout;
+            return line;
 
-        var field = paragraph.FieldReferences.FirstOrDefault(reference => reference.CanUpdateStaticSectionPages);
+        var field = paragraph.FieldReferences.FirstOrDefault(static reference => reference.CanUpdateSectionPages);
         if (field is null || (uint)field.TextRunIndex >= (uint)paragraph.Runs.Count)
-            return layout;
+            return line;
 
         var run = paragraph.Runs[field.TextRunIndex];
         string saved = run.Text;
         if (saved.Length == 0 || saved.AsSpan().IndexOfAnyExceptInRange('0', '9') >= 0)
-            return layout;
+            return line;
 
         int index = line.Segments.Count - 1;
         int fieldOffset = line.Text.Length - saved.Length;
@@ -172,39 +206,42 @@ internal sealed partial class DocxLayoutEngine
             {
                 var part = line.Segments[i];
                 if (part.Text.Length > line.Text.Length - offset ||
-                    !line.Text.AsSpan(offset, part.Text.Length).SequenceEqual(part.Text)) return layout;
+                    !line.Text.AsSpan(offset, part.Text.Length).SequenceEqual(part.Text)) return line;
                 if (ReferenceEquals(part.StyleRun, run))
                 {
-                    if (index >= 0 || part.Text != saved) return layout;
+                    if (index >= 0 || part.Text != saved) return line;
                     index = i;
                     fieldOffset = offset;
                 }
                 offset += part.Text.Length;
             }
-            if (index < 0 || offset != line.Text.Length) return layout;
+            if (index < 0 || offset != line.Text.Length) return line;
         }
 
-        sectionPageSpans ??= MeasureStaticSectionPageSpans(pages, token);
-        if (!sectionPageSpans.TryGetValue(page.SectionProperties, out var span))
-            return layout;
+        sectionPageSpans ??= MeasureSectionPageSpans(pages, token);
+        if (!sectionPageSpans.TryGetValue(owner, out var span) || physicalPage < span.First || physicalPage > span.Last)
+            return line;
 
         string total = (span.Last - span.First + 1).ToString(CultureInfo.InvariantCulture);
         var segment = line.Segments[index];
         double size = segment.FontSize ?? line.FontSize;
-        if (total == saved || total.Length != saved.Length ||
+        if (total == saved || total.Length != saved.Length || segment.FallbackFace is not null ||
             !measurer.HasPrimaryGlyphCoverage(run, saved) || !measurer.HasPrimaryGlyphCoverage(run, total) ||
             measurer.MeasureText(run, saved, size) != measurer.MeasureText(run, total, size))
-            return layout;
+            return line;
 
         // Only a complete, equal-advance number can take the measured slot.
         // Leave the original run intact for source formatting and references.
         var segments = line.Segments.ToArray();
         segments[index] = segment with { Text = total };
-        return layout with { TextLines = [line with { Segments = segments,
-            Text = string.Concat(line.Text.AsSpan(0, fieldOffset), total, line.Text.AsSpan(fieldOffset + saved.Length)) }] };
+        return line with
+        {
+            Segments = segments,
+            Text = string.Concat(line.Text.AsSpan(0, fieldOffset), total, line.Text.AsSpan(fieldOffset + saved.Length))
+        };
     }
 
-    private static Dictionary<DocxSectionLayoutProperties, (int First, int Last)> MeasureStaticSectionPageSpans(
+    private static Dictionary<DocxSectionLayoutProperties, (int First, int Last)> MeasureSectionPageSpans(
         IReadOnlyList<DocxLayoutPage> pages, CancellationToken token)
     {
         var spans = new Dictionary<DocxSectionLayoutProperties, (int First, int Last)>(ReferenceEqualityComparer.Instance);
@@ -242,7 +279,8 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         IReadOnlyDictionary<(int Page, bool Header), DocxStaticStoryLayoutResult>? positionedStories = null,
-        bool allowClearBodyFooterFramePaint = false)
+        bool allowClearBodyFooterFramePaint = false,
+        Dictionary<DocxSectionLayoutProperties, (int First, int Last)>? sectionPageSpans = null)
     {
         var drawings = new List<DocxFloatingDrawingLayout>();
         var staticMetrics = textMeasurer as IDocxStaticTextMetricsProvider;
@@ -254,7 +292,6 @@ internal sealed partial class DocxLayoutEngine
         var pagesWithStaticText = new DocxLayoutPage[pages.Count];
         var headerBottomCursors = new double[pages.Count];
         var footerTopEdges = new double[pages.Count];
-        Dictionary<DocxSectionLayoutProperties, (int First, int Last)>? sectionPageSpans = null;
         for (int pageIndex = 0; pageIndex < pages.Count; pageIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -310,9 +347,9 @@ internal sealed partial class DocxLayoutEngine
             if (storyMeasurer is not null && paragraphSpacingScale == 1d)
             {
                 if (headerDrawings.Drawings.Count == 0)
-                    headerLayout = BindStaticSectionPageTotal(headerLayout, page, pages, storyMeasurer, cancellationToken, ref sectionPageSpans);
+                    headerLayout = BindStaticSectionPageTotal(headerLayout, page, pageIndex + 1, pages, storyMeasurer, cancellationToken, ref sectionPageSpans);
                 if (footerDrawings.Drawings.Count == 0)
-                    footerLayout = BindStaticSectionPageTotal(footerLayout, page, pages, storyMeasurer, cancellationToken, ref sectionPageSpans);
+                    footerLayout = BindStaticSectionPageTotal(footerLayout, page, pageIndex + 1, pages, storyMeasurer, cancellationToken, ref sectionPageSpans);
             }
             // Stories that laid out no visible content (absent headers, empty selections)
             // displace nothing: their untouched start cursor sits inside the header zone,
