@@ -3921,12 +3921,22 @@ internal static partial class PptxImagesTests
         TestAssert.True(localPicture.AsSpan().SequenceEqual(inheritedPicture), "Coincident group and child frames should produce the same image paint.");
         TestAssert.Equal(0, localDiagnostics.Count);
         TestAssert.Equal(0, inheritedDiagnostics.Count);
+        var (fixedTexture, fixedDiagnostics) = RenderGrouped(inheritFill: true, fixedTexture: true);
+        TestAssert.True(inheritedPicture.AsSpan().SequenceEqual(fixedTexture),
+            "An unturned group and child share the fixed texture's sampling basis.");
+        TestAssert.Equal(0, fixedDiagnostics.Count);
+
+        var (turnedFrame, turnedDiagnostics) = RenderGrouped(inheritFill: true, fixedTexture: true, groupTurn: 5400000);
+        TestAssert.True(!Encoding.ASCII.GetString(turnedFrame).Contains("/Im1 Do", StringComparison.Ordinal),
+            "A turned group still requires an independent fixed texture frame.");
+        TestAssert.Equal("PPTX_UNSUPPORTED_GROUP_PICTURE_FRAME", turnedDiagnostics.Single().Id);
         TestAssert.True(!Encoding.ASCII.GetString(distinctFrame).Contains("/Im1 Do", StringComparison.Ordinal),
             "A differently sized child requires an independent image sampling frame.");
         TestAssert.Equal("PPTX_UNSUPPORTED_GROUP_PICTURE_FRAME", distinctDiagnostics.Single().Id);
         TestAssert.Equal("/ppt/slides/slide1.xml", distinctDiagnostics.Single().PartName);
 
-        (byte[] Pdf, List<OoxPdfDiagnostic> Diagnostics) RenderGrouped(bool inheritFill, bool narrowChild = false)
+        (byte[] Pdf, List<OoxPdfDiagnostic> Diagnostics) RenderGrouped(bool inheritFill, bool narrowChild = false,
+            bool fixedTexture = false, int groupTurn = 0)
         {
             XNamespace a = OoxNamespaces.DrawingNamespace;
             XNamespace p = OoxNamespaces.PresentationNamespace;
@@ -3938,6 +3948,7 @@ internal static partial class PptxImagesTests
             XElement size = transform.Element(a + "ext")!;
             XElement fill = properties.Element(a + "blipFill")!;
             fill.Add(new XElement(a + "stretch", new XElement(a + "fillRect", new XAttribute("l", 25000))));
+            if (fixedTexture) fill.SetAttributeValue("rotWithShape", "0");
             var group = new XElement(p + "grpSp",
                 new XElement(p + "nvGrpSpPr",
                     new XElement(p + "cNvPr", new XAttribute("id", 2), new XAttribute("name", "Picture group")),
@@ -3946,6 +3957,8 @@ internal static partial class PptxImagesTests
                     new XElement(a + "xfrm", new XElement(offset), new XElement(size),
                         new XElement(a + "chOff", offset.Attributes()), new XElement(a + "chExt", size.Attributes())),
                     new XElement(fill)));
+            if (groupTurn != 0)
+                group.Element(p + "grpSpPr")!.Element(a + "xfrm")!.SetAttributeValue("rot", groupTurn);
             if (inheritFill)
                 fill.ReplaceWith(new XElement(a + "grpFill"));
             if (narrowChild)

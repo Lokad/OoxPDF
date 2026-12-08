@@ -141,8 +141,10 @@ internal sealed partial class PptxRenderer
         ShapeBounds physicalBounds = MapShapeLeafBounds(shape, bounds.Value, groupTransform);
         PptxSceneShapePictureFill sourcePicture = shape.Shape.PictureFill;
         ShapePictureFill? pictureFill = backgroundFill is null ? ToShapePictureFill(sourcePicture) : null;
+        bool needsIndependentTexture = sourcePicture.KeepTextureOrientation &&
+            (bounds.Value.HasTransform || physicalBounds.HasTransform);
         if (pictureFill is not null && sourcePicture.UsesGroupFrame &&
-            (groupFillBounds != physicalBounds || sourcePicture.KeepTextureOrientation))
+            (groupFillBounds != physicalBounds || needsIndependentTexture))
         {
             // The local picture painter can share the resolved frame when the
             // shape and group occupy the same geometry and sampling basis.
@@ -175,8 +177,7 @@ internal sealed partial class PptxRenderer
             backgroundFill is null ? shape.Shape.PatternFill : default,
             pictureFill,
             ToGlow(shape.Shape.Glow),
-            ToDrawingOuterShadow(shape.Shape.OuterShadow, shape, bounds.Value,
-                bounds.Value.RotationDegrees != 0d || bounds.Value.FlipHorizontal || bounds.Value.FlipVertical),
+            ToDrawingOuterShadow(shape.Shape.OuterShadow, shape, bounds.Value, bounds.Value.HasTransform),
             ToLineStyle(shape.Shape.Line) with
             {
                 OutlineGradient = shape.Shape.OutlineGradient is { } outline ? ToGradientFill(outline) : null
@@ -223,7 +224,7 @@ internal sealed partial class PptxRenderer
         double width = OoxUnits.EmuToPoints(bounds.Width);
         double height = OoxUnits.EmuToPoints(bounds.Height);
         double y = document.SlideHeightPoints - yTop - height;
-        bool transformed = bounds.RotationDegrees != 0d || bounds.FlipHorizontal || bounds.FlipVertical;
+        bool transformed = bounds.HasTransform;
         bool isStraightLine = IsStraightVectorLinePreset(preset);
 
         RgbColor fill = fillStyle.Color;

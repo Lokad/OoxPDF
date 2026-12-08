@@ -16,7 +16,10 @@ internal sealed partial class PptxRenderer
         long Height,
         double RotationDegrees,
         bool FlipHorizontal,
-        bool FlipVertical);
+        bool FlipVertical)
+    {
+        public bool HasTransform => RotationDegrees != 0d || FlipHorizontal || FlipVertical;
+    }
 
     // R17: internal so geometry boundary tests pin the finite/range contract directly.
     internal readonly record struct GroupTransform(
