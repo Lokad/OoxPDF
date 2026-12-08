@@ -137,6 +137,7 @@ internal sealed class DocxColumnWrapBands
 {
     public List<DocxVerticalWrapBand>? Vertical { get; set; }
     public HashSet<int>? FixedBodyDrawingOwners { get; set; }
+    public DocxFloatingDrawingLayout? OpeningHangingTextBox { get; set; }
     public List<DocxSideWrapBand>? Side { get; set; }
     public Dictionary<int, double>? ParagraphClearanceTops { get; set; }
 
@@ -941,12 +942,14 @@ internal sealed partial class DocxLayoutEngine
             return frame;
         }
 
-        double ResolvePageStartCursor()
+        double ResolveUnwrappedPageStart()
         {
             double displacement = page.HasFixedTopMargin ? 0d :
                 ResolveCurrentStaticClearances().Header;
-            return ResolveBodyWrapCursor(page.Height - page.MarginTop - displacement, 0d);
+            return page.Height - page.MarginTop - displacement;
         }
+
+        double ResolvePageStartCursor() => ResolveBodyWrapCursor(ResolveUnwrappedPageStart(), 0d);
 
         DocxColumnWrapBands? ResolveParagraphWrapBands() => paragraphWrapFrame is { } placed &&
             activeColumnIndex == 0 && placed.Page == ProjectCurrentPageNumber() &&
@@ -1173,6 +1176,32 @@ internal sealed partial class DocxLayoutEngine
             double top = ownerTop + (box.WrapExclusionTop!.Value - box.AnchorBlockVerticalTop!.Value);
             double bottom = top - box.WrapExclusionHeight!.Value;
             return allowBeyondFrame || bottom >= CurrentParagraphFrameBottom() ? new(top, bottom) : null;
+        }
+
+        void PlaceOpeningHangingTextBox(int block, DocxParagraphSpacingProfile spacing, DocxColumnWrapBands? bands)
+        {
+            if (bands is not { OpeningHangingTextBox: { } box } ||
+                box.Drawing.LayoutBlockIndex != block) return;
+
+            double anchorTop = ResolveUnwrappedPageStart();
+            if (HasPageContent() || activeColumnIndex != 0 || continuousColumnBand is not null ||
+                hasNormalNotes || spacing.AppliedBeforeSpacing != 0d || spacing.ParagraphAfterSpacing != 0d ||
+                box.AnchorBlockVerticalTop != anchorTop ||
+                bands is not { Side: null, ParagraphClearanceTops: null, Vertical: [var fixedBand] } ||
+                fixedBand.Top != anchorTop || fixedBand.Bottom != cursorY ||
+                box.PlacedX >= page.Width - page.MarginRight ||
+                box.PlacedX + box.ExtentWidthPoints <= page.MarginLeft ||
+                box.PlacedX + box.ExtentWidthPoints > page.Width ||
+                ResolveParagraphWrapBand(box, anchorTop) is not { } band || band.Top > cursorY)
+            {
+                failedOwnerWrapAdmission = true;
+                return;
+            }
+
+            // The fixed box displaced the opening text. The paragraph-relative
+            // box still uses the original source top, and its span can displace
+            // the owner and followers before anything is painted.
+            AddParagraphWrapBand(box, band, anchorTop);
         }
 
         void AddParagraphWrapBand(DocxFloatingDrawingLayout box, DocxVerticalWrapBand band, double? anchorTop = null,
@@ -3302,8 +3331,10 @@ internal sealed partial class DocxLayoutEngine
                         (predecessor?.SpacingAfterPoints ?? 0d) * paragraphSpacingScale, modernPageStartInSameSection);
                 }
             }
+            var openingBands = ResolveBodyWrapBands();
+            PlaceOpeningHangingTextBox(elementIndex, spacingProfile, openingBands);
             double paragraphTop = cursorY;
-            if (ResolveBodyWrapBands()?.ParagraphClearanceTops?.TryGetValue(elementIndex, out double clearanceTop) == true)
+            if (openingBands?.ParagraphClearanceTops?.TryGetValue(elementIndex, out double clearanceTop) == true)
                 cursorY = Math.Min(cursorY, clearanceTop);
             cursorY -= spacingProfile.AppliedBeforeSpacing;
             pendingSpacingAfter = 0d;

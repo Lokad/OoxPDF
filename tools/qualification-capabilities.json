@@ -19452,6 +19452,7 @@
     "=DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap",
     "=DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing",
     "=DocxFixedTopBottomBandsFitParagraphSpacingWithItsLine",
+    "=DocxOpeningHangingTextboxKeepsItsUnwrappedAnchorAndClearsBodyInk",
     "=DocxGlyphlessAutofitHonorsFixedNoWrapWidthFloors",
     "=DocxCellTextSizingPreservesPicturesAndCaption",
     "=DocxGlyphlessCellPicturesUseTheCellWidthWithTextSizing",

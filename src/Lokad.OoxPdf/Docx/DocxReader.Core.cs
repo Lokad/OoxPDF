@@ -670,8 +670,10 @@ internal sealed partial class DocxReader
             markupMode,
             cancellationToken);
 
-        bool hasFixedTextBox = wrapKind == DocxFloatingWrapKind.None &&
+        bool hasFixedTextBox = wrapKind is DocxFloatingWrapKind.None or DocxFloatingWrapKind.TopAndBottom &&
             HasFixedTextBoxFlowClip(textBoxContent, textBoxBodyProperties, allowImplicitNoAutofit: true);
+        bool hasExplicitFixedFrame = hasFixedTextBox && textBoxBodyProperties?.Element(DrawingNamespace + "noAutofit") is not null;
+        bool hasEffectFreeFrame = hasFixedTextBox && HasEffectFreeTextBoxFrame(anchor, textBoxContent);
         return new DocxFloatingDrawing(
             ReadWrapDistance("distT", overridesVerticalDistance),
             ReadWrapDistance("distB", overridesVerticalDistance),
@@ -716,9 +718,10 @@ internal sealed partial class DocxReader
             Revisions = RevisionList(revision),
             TextBoxBodyElements = headerFill is null ? textBoxBodyElements : [],
             UsesTextBoxShapeAutoFit = UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: false),
-            HasFixedTextBoxFlowClip = hasFixedTextBox && textBoxBodyProperties?.Element(DrawingNamespace + "noAutofit") is not null,
-            HasEffectFreeTextBoxFrame = hasFixedTextBox &&
-                HasEffectFreeTextBoxFrame(anchor, textBoxContent),
+            HasFixedTextBoxFlowClip = wrapKind == DocxFloatingWrapKind.None && hasExplicitFixedFrame,
+            HasEffectFreeTextBoxFrame = wrapKind == DocxFloatingWrapKind.None && hasEffectFreeFrame,
+            HasFixedPlainWrapTextBox = wrapKind == DocxFloatingWrapKind.TopAndBottom &&
+                hasExplicitFixedFrame && hasEffectFreeFrame,
             IsPageHeaderWrapRectangle = headerFill is not null,
             IsBodyWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraph,
             IsBodyOwnerWrapRectangle = bodyFill is not null &&

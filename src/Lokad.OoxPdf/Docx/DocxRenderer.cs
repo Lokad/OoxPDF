@@ -1032,6 +1032,10 @@ internal sealed partial class DocxRenderer
                 source.Image is { IsCroppedOut: false, RotationDegrees: 0d } &&
                 DocxLayoutEngine.UsesParagraphRectangularPicture(source, document.BodyElements))
                 (paragraphPictures ??= []).Add(index);
+            if (includeParagraphRelativeDrawings && scope == LegacyWrapScope.All && !usesWrapFrame &&
+                markupContext.WordCompatiblePrintScale == 1d &&
+                TryOfferOpeningHangingTextBox(drawing, bandsByPage))
+                admittedParagraphWraps = true;
             if (source.WrapKind != DocxFloatingWrapKind.TopAndBottom && side is null ||
                 !source.HasBodyParagraphOwner(document.BodyElements) || !usesWrapFrame ||
                 drawing.AnchorPageIndex is not int pageIndex || drawing.WrapExclusionTop is not double top ||
@@ -1191,6 +1195,40 @@ internal sealed partial class DocxRenderer
                     }
                 }
         return bandsByPage;
+    }
+
+    private static bool TryOfferOpeningHangingTextBox(DocxFloatingDrawingLayout drawing,
+        IReadOnlyDictionary<int, DocxPageWrapBands>? bandsByPage)
+    {
+        if (drawing is not { AnchorPageIndex: int page, AnchorColumnIndex: 0,
+                AnchorTextLine: { IsFirstParagraphLine: true, SourceBlockIndex: int owner,
+                    SourceParagraph: { } paragraph },
+                AnchorBlockVerticalTop: double anchorTop, VerticalOffsetPoints: > 0d,
+                HorizontalPlacementSource: DocxAnchorPlacementSource.Offset,
+                VerticalPlacementSource: DocxAnchorPlacementSource.Offset,
+                DistanceTopPoints: 0d, DistanceBottomPoints: 0d, DistanceLeftPoints: 0d, DistanceRightPoints: 0d,
+                PlacedX: >= 0d and double left, PlacedTop: double top,
+                ExtentWidthPoints: > 0d and double width, ExtentHeightPoints: > 0d and double height,
+                TextBoxLayout: { TextLines.Count: > 0, InlineImages.Count: 0, TableRows.Count: 0 },
+                Drawing: { LayoutBlockIndex: int block, ParagraphOwner: null, NeedsSourcePosition: false,
+                    WrapKind: DocxFloatingWrapKind.TopAndBottom, Revisions.Count: 0,
+                    HasFixedPlainWrapTextBox: true,
+                    IsBodyOwnerWrapRectangle: false, Image: null, VerticalOffsetFraction: null,
+                    TextBoxBackingFill.Alpha: 1d } source } ||
+            owner != block || drawing.PageStartIndex != page || drawing.PageEndIndex != page ||
+            !DocxPlainBodyFrame.IsPlainParagraph(paragraph) || OoxBoolean.IsTrue(source.BehindDocumentValue) ||
+            !string.Equals(source.EffectiveVerticalRelativeFromValue, "paragraph", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(source.EffectiveHorizontalRelativeFromValue, "column", StringComparison.OrdinalIgnoreCase) ||
+            drawing.WrapExclusionX != left || drawing.WrapExclusionTop != top ||
+            drawing.WrapExclusionWidth != width || drawing.WrapExclusionHeight != height ||
+            bandsByPage?.GetValueOrDefault(page)?.ColumnBands is not
+                [{ OpeningHangingTextBox: null, Side: null, Vertical: [var fixedBand],
+                    FixedBodyDrawingOwners: { Count: 1 } owners } bands] ||
+            !owners.Contains(block) || fixedBand.Top != anchorTop || top > fixedBand.Bottom)
+            return false;
+
+        bands.OpeningHangingTextBox = drawing;
+        return true;
     }
 
     private static bool CanWrapFromOpeningDrawing(DocxFloatingDrawingLayout drawing, DocxLayout layout, bool usesBothColumnIntervals)
