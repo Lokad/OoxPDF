@@ -436,7 +436,7 @@ internal sealed partial class DocxReader
                  drawing.IsHiddenCellAnchorRectangle || drawing.IsCellBackgroundRectangle) &&
                 anchor.Parent is { Parent: { } run } carrier)
             {
-                if (IsHiddenMainStoryDrawingRun(run, styles)) continue;
+                if (IsHiddenDrawingRun(run, styles)) continue;
                 if (run.Parent?.Parent is { } fieldOwner &&
                     (fieldDrawingOwners ??= new(ReferenceEqualityComparer.Instance)).Add(fieldOwner))
                 {
@@ -606,7 +606,7 @@ internal sealed partial class DocxReader
             long.TryParse(attribute.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) && value == 0;
     }
 
-    private static bool IsHiddenMainStoryDrawingRun(XElement run, DocxStyleSet styles)
+    private static bool IsHiddenDrawingRun(XElement run, DocxStyleSet styles)
     {
         XNamespace w = WordprocessingNamespace;
         string? paragraphStyle = ReadEffectiveParagraphStyleId(run.Parent?.Element(w + "pPr"), styles);
@@ -728,6 +728,7 @@ internal sealed partial class DocxReader
             UsesTextBoxShapeAutoFit = UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: false),
             HasFixedTextBoxFlowClip = wrapKind == DocxFloatingWrapKind.None && hasExplicitFixedFrame,
             TextBoxVerticalAnchor = verticalTextAnchor,
+            HeaderRuleStroke = revision is null ? ReadHeaderRuleStroke(anchor, styles) : null,
             HasEffectFreeTextBoxFrame = wrapKind == DocxFloatingWrapKind.None && hasEffectFreeFrame,
             HasFixedPlainWrapTextBox = wrapKind == DocxFloatingWrapKind.TopAndBottom &&
                 hasExplicitFixedFrame && hasEffectFreeFrame,
@@ -1019,6 +1020,49 @@ internal sealed partial class DocxReader
             !OoxBoolean.IsOff((string?)bidi.Attribute(w + "val"));
     }
 
+    private static (RgbColor Color, double Width)? ReadHeaderRuleStroke(XElement anchor, DocxStyleSet styles)
+    {
+        XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
+        XNamespace a = DrawingNamespace, wps = WordprocessingShapeNamespace;
+        XElement? drawing = anchor.Parent;
+        XElement? run = drawing?.Parent;
+        XElement? paragraph = run?.Parent;
+        if (drawing?.Name != w + "drawing" || run?.Name != w + "r" || paragraph?.Name != w + "p" ||
+            paragraph.Parent?.Name != w + "hdr" || BlocksPlainRectangleForBidi(paragraph) || IsHiddenDrawingRun(run, styles) ||
+            OoxBoolean.IsTrue((string?)anchor.Attribute("simplePos")) ||
+            anchor.Elements().Where(element => element.Name.Namespace == wp &&
+                element.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal)).Take(2).ToArray() is not [var wrap] ||
+            wrap.Name != wp + "wrapNone" || wrap.HasElements ||
+            anchor.Element(wp + "effectExtent") is { } effect && ReadEffectExtent(effect) != (0d, 0d, 0d, 0d) ||
+            !IsNonnegativeOffset(anchor.Element(wp + "positionH"), "column") ||
+            !IsNonnegativeOffset(anchor.Element(wp + "positionV"), "paragraph")) return null;
+
+        XElement? extent = anchor.Element(wp + "extent");
+        if (OoxUnits.ReadCoordinateEmus((string?)extent?.Attribute("cx")) is not > 0 ||
+            OoxUnits.ReadCoordinateEmus((string?)extent?.Attribute("cy")) != 0) return null;
+
+        var data = anchor.Element(a + "graphic")?.Element(a + "graphicData");
+        if ((string?)data?.Attribute("uri") != wps.NamespaceName || data!.Elements().Take(2).ToArray() is not [var owner] ||
+            owner.Name != wps + "wsp" || owner.Elements().Take(4).ToArray() is not [var connection, var shape, var body] ||
+            connection.Name != wps + "cNvCnPr" || connection.HasElements || connection.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
+            shape.Name != wps + "spPr" || body.Name != wps + "bodyPr" || body.HasElements ||
+            shape.Elements().Take(4).ToArray() is not [var transform, var geometry, var outline] ||
+            transform.Name != a + "xfrm" || !HasIdentityWpsTransform(transform, extent) ||
+            geometry.Name != a + "prstGeom" || OoxXml.ReadDrawingShapePreset(shape) != "straightConnector1" ||
+            geometry.Elements().Take(2).ToArray() is not [var adjustments] || adjustments.Name != a + "avLst" || adjustments.HasElements ||
+            outline.Name != a + "ln" || outline.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != "w") ||
+            OoxUnits.ReadCoordinateEmus((string?)outline.Attribute("w")) is not (> 0 and long width) ||
+            outline.Elements().Take(2).ToArray() is not [var fill] || fill.Name != a + "solidFill" ||
+            fill.Elements().Take(2).ToArray() is not [var color] || color.Name != a + "srgbClr" || color.HasElements ||
+            !RgbColor.TryParse((string?)color.Attribute("val"), out var stroke)) return null;
+
+        return (stroke, OoxUnits.EmuToPoints(width));
+
+        bool IsNonnegativeOffset(XElement? position, string reference) => ReadAnchorReferenceToken(position) == reference &&
+            position!.Elements().Take(2).ToArray() is [var offset] && offset.Name == wp + "posOffset" &&
+            OoxUnits.ReadCoordinateEmus(offset.Value) is >= 0;
+    }
+
     private static (XElement Owner, RgbColor Fill)? ReadPlainWpsRectangle(XElement frame,
         IReadOnlyDictionary<string, string>? themeColors, bool allowsImplicitNoLine, bool allowsPlainBodyProperties,
         out bool hasUnsupportedEffects)
@@ -1041,13 +1085,7 @@ internal sealed partial class DocxReader
                 !(allowsPlainBodyProperties && bodyProperties.Elements().Take(2).ToArray() is [var fit] && fit.Name == a + "noAutofit" &&
                     HasPlainTextBoxFlow(shape, bodyProperties))) return null;
         var outerExtent = frame.Element(wp + "extent");
-        if (shape.Element(a + "xfrm") is { } transform &&
-            (transform.Attributes().Any(attribute => !IsIdentityTransformAttribute(attribute)) ||
-             transform.Elements().ToArray() is not [var offset, var extent] ||
-             offset.Name != a + "off" || OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("x")) != 0 ||
-             OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("y")) != 0 || extent.Name != a + "ext" ||
-             OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cx")) != OoxUnits.ReadCoordinateEmus((string?)outerExtent?.Attribute("cx")) ||
-             OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cy")) != OoxUnits.ReadCoordinateEmus((string?)outerExtent?.Attribute("cy")))) return null;
+        if (shape.Element(a + "xfrm") is { } transform && !HasIdentityWpsTransform(transform, outerExtent)) return null;
         hasUnsupportedEffects = shape.Element(a + "effectLst") is { HasElements: true };
         return (owner, opaqueFill);
 
@@ -1070,6 +1108,17 @@ internal sealed partial class DocxReader
                 "alphaOff" => value is >= -1d and <= 1d,
                 _ => false
             });
+    }
+
+    private static bool HasIdentityWpsTransform(XElement transform, XElement? outerExtent)
+    {
+        XNamespace a = DrawingNamespace;
+        return transform.Attributes().All(IsIdentityTransformAttribute) &&
+            transform.Elements().Take(3).ToArray() is [var offset, var extent] &&
+            offset.Name == a + "off" && OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("x")) == 0 &&
+            OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("y")) == 0 && extent.Name == a + "ext" &&
+            OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cx")) == OoxUnits.ReadCoordinateEmus((string?)outerExtent?.Attribute("cx")) &&
+            OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cy")) == OoxUnits.ReadCoordinateEmus((string?)outerExtent?.Attribute("cy"));
 
         static bool IsIdentityTransformAttribute(XAttribute attribute) =>
             attribute.IsNamespaceDeclaration || attribute.Name.Namespace == XNamespace.None &&

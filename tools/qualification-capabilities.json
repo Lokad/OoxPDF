@@ -20241,6 +20241,8 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "docx-fixed-static-frames": [
+    "=DocxHorizontalHeaderRuleUsesItsPictureLayerWithoutConsumingSpace",
+    "=DocxFixedStaticForegroundDrawingsPaintBeforeBodyProse",
     "DocxPositionedHeaderTablesClearColumnsAndKeepBodyInkOnTheSheet",
     "DocxPositionedFooterTablesReserveCoveredColumnsAndLetTextResume",
     "=DocxStaticInlineEquationKeepsDrawingCompanions",

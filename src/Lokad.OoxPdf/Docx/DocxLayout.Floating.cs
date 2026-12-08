@@ -1168,7 +1168,15 @@ internal sealed partial class DocxLayoutEngine
                 mathEquations: mathEquations,
                 textFrame: textFrame, paragraphReferenceBounds: paragraphReference, headerMarginFrame: headerMarginFrame,
                 directStaticCell: directStaticCell) with { StaticAnchorY = anchorY, CellClip = cellClip };
-            yield return drawing.IsPageHeaderWrapRectangle ? placement with { PlacedX = null, PlacedTop = null } : placement;
+            // A horizontal rule has no occupied height. Its stroke must stay
+            // wholly in the header area, clear of the separate body layer.
+            if (drawing.IsPageHeaderWrapRectangle || drawing.HeaderRuleStroke is { } stroke &&
+                (paragraphSpacingScale != 1d ||
+                 placement is not { PlacedX: >= 0d and double left, PlacedTop: double center, ExtentWidthPoints: > 0d and double width } ||
+                 left + width > page.Width || center + stroke.Width / 2d > page.Height ||
+                 center - stroke.Width / 2d < page.Height - page.MarginTop))
+                placement = placement with { PlacedX = null, PlacedTop = null };
+            yield return placement;
         }
     }
 

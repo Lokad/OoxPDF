@@ -58,6 +58,7 @@ internal sealed record DocxFloatingDrawing(
     public bool UsesTextBoxShapeAutoFit { get; init; }
     public bool HasFixedTextBoxFlowClip { get; init; }
     public string? TextBoxVerticalAnchor { get; init; }
+    public (RgbColor Color, double Width)? HeaderRuleStroke { get; init; }
     public bool HasEffectFreeTextBoxFrame { get; init; }
     public bool HasFixedPlainWrapTextBox { get; init; }
     public bool IsPageHeaderWrapRectangle { get; init; }

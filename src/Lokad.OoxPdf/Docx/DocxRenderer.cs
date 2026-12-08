@@ -1824,7 +1824,8 @@ internal sealed partial class DocxRenderer
                         Feature: "table cell picture wrap", Fallback: "Approximation"));
                     reportedCellWrap = true;
                 }
-                if (!reportedIgnored && ((drawing.Drawing.NeedsSourcePosition || drawing.Drawing.IsPageHeaderWrapRectangle) &&
+                if (!reportedIgnored && ((drawing.Drawing.NeedsSourcePosition || drawing.Drawing.IsPageHeaderWrapRectangle ||
+                    drawing.Drawing.HeaderRuleStroke is not null) &&
                     (drawing.PlacedX is null || drawing.PlacedTop is null) ||
                     (drawing.Drawing.IsBodyWrapRectangle || drawing.Drawing.IsBodyOwnerWrapRectangle || drawing.Drawing.IsFixedBodyWrapRectangle ||
                         drawing.Drawing.IsBodyForegroundRectangle || drawing.Drawing.IsHiddenBodyAnchorRectangle ||
@@ -1958,7 +1959,8 @@ internal sealed partial class DocxRenderer
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var drawing = placed.Drawing;
-                return (drawing.HasFixedTextBoxFlowClip || drawing.TextBoxVerticalAnchor is not null) &&
+                return drawing.HeaderRuleStroke is not null ||
+                    (drawing.HasFixedTextBoxFlowClip || drawing.TextBoxVerticalAnchor is not null) &&
                     drawing is { WrapKind: DocxFloatingWrapKind.None, Image: null, Revisions.Count: 0,
                         EffectiveHorizontalRelativeFromValue: "page", EffectiveVerticalRelativeFromValue: "page" };
             });

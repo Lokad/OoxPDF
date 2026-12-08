@@ -27,7 +27,7 @@ internal sealed partial class DocxReader
                     !TryReadPositionedVmlTextBox(pict, out var content, out var frame))
                     continue;
 
-                if (IsHiddenMainStoryDrawingRun(run, styles)) continue;
+                if (IsHiddenDrawingRun(run, styles)) continue;
 
                 (candidates ??= new(ReferenceEqualityComparer.Instance)).Add(pict, (content, frame));
             }

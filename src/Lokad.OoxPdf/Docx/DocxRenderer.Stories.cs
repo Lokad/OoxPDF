@@ -296,6 +296,18 @@ internal sealed partial class DocxRenderer
             return;
         }
 
+        if (drawing.Drawing.HeaderRuleStroke is { } rule)
+        {
+            graphics.SaveState();
+            graphics.SetStrokeRgb(rule.Color.Red, rule.Color.Green, rule.Color.Blue);
+            graphics.SetLineWidth(rule.Width);
+            graphics.SetLineCap(0);
+            graphics.ClearLineDash();
+            graphics.StrokeLine(placedX, placedTop, placedX + width, placedTop);
+            graphics.RestoreState();
+            return;
+        }
+
         PdfRectangle? drawingClip = ResolveFloatingCellViewport(drawing) ?? storyClip;
         if (drawing.Drawing.Image is { } image)
         {

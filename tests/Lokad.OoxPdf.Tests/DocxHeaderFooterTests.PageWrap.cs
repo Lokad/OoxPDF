@@ -1,5 +1,8 @@
+using System.Text;
+using System.Text.RegularExpressions;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
@@ -7,6 +10,104 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxHeaderFooterTests
 {
+    public static void DocxHorizontalHeaderRuleUsesItsPictureLayerWithoutConsumingSpace()
+    {
+        const string unsupported = "DOCX_UNSUPPORTED_FLOATING_DRAWING";
+        const string picture = """
+            <w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/><wp:docPr id="2" name="Header bitmap"/>
+              <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                <pic:pic><pic:blipFill><a:blip r:embed="image"/></pic:blipFill></pic:pic>
+              </a:graphicData></a:graphic></wp:inline></w:drawing></w:r>
+            """;
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage plain = Render(rule: null, picture);
+            PdfPage ruleOnly = Render(Rule(behind: false), "");
+            PdfPage behind = Render(Rule(behind: true), picture);
+            PdfPage ahead = Render(Rule(behind: false), picture);
+            TestAssert.True(diagnostics.All(item => item.Id != unsupported), "The supported header rules need no warning.");
+            TestAssert.Equal(0, ruleOnly.Images.Count);
+            _ = ReadStroke(ruleOnly);
+            Match back = ReadStroke(behind), front = ReadStroke(ahead);
+            TestAssert.Equal(back.Value, front.Value);
+            TestAssert.True(back.Index < ImageOffset(behind) && front.Index > ImageOffset(ahead),
+                "The anchor's layer determines its paint order against the inline picture.");
+            var plainImage = DocxInlineCompositionTests.ReadPictureBounds(plain).Single().Bounds;
+            TestAssert.Equal(plainImage, DocxInlineCompositionTests.ReadPictureBounds(behind).Single().Bounds);
+            TestAssert.Equal(plainImage, DocxInlineCompositionTests.ReadPictureBounds(ahead).Single().Bounds);
+            var body = PortableRenderingTests.ReadPaintedSourceLabel(plain, "Body control");
+            TestAssert.True(body.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(behind, "Body control")) &&
+                body.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(ahead, "Body control")),
+                "The rule occupies no text layout space.");
+
+            foreach (string rejected in new[] { Rule(behind: false, height: 12700), Rule(behind: false, offset: 1270000),
+                Rule(behind: false, transform: "rot=\"60000\""), Rule(behind: false, runProperties: "<w:rPr><w:vanish/></w:rPr>") })
+            {
+                diagnostics.Clear();
+                TestAssert.Equal(plain.Content, Render(rejected, picture).Content);
+                TestAssert.Equal("/word/header.xml", diagnostics.Single(item => item.Id == unsupported).PartName);
+            }
+
+            PdfPage Render(string? rule, string bitmap)
+            {
+                string contents = TestFixtures.DocxContentTypes.Replace("</Types>", """
+                    <Override PartName="/word/header.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>
+                    <Default Extension="png" ContentType="image/png"/></Types>
+                    """, StringComparison.Ordinal);
+                var parts = new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = contents,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/_rels/document.xml.rels"] = $"""
+                        <Relationships xmlns="{PackageRelationshipsNamespace}"><Relationship Id="header" Type="{RelationshipsNamespace}/header" Target="header.xml"/></Relationships>
+                        """,
+                    ["word/_rels/header.xml.rels"] = $"""
+                        <Relationships xmlns="{PackageRelationshipsNamespace}"><Relationship Id="image" Type="{RelationshipsNamespace}/image" Target="media/image.png"/></Relationships>
+                        """,
+                    ["word/document.xml"] = $"""
+                        <w:document xmlns:w="{WordprocessingNamespace}" xmlns:r="{RelationshipsNamespace}"><w:body>
+                          <w:p><w:r><w:t>Body control</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="header"/>
+                            <w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="2000" w:bottom="1440" w:left="1440" w:right="1440" w:header="480"/>
+                          </w:sectPr></w:body></w:document>
+                        """,
+                    ["word/header.xml"] = $"""
+                        <w:hdr xmlns:w="{WordprocessingNamespace}" xmlns:wp="{WordprocessingDrawingNamespace}" xmlns:a="{DrawingNamespace}"
+                            xmlns:wps="{WordprocessingShapeNamespace}" xmlns:r="{RelationshipsNamespace}" xmlns:pic="{PictureNamespace}">
+                          <w:p>{rule}{bitmap}</w:p></w:hdr>
+                        """
+                };
+                var bytes = parts.ToDictionary(part => part.Key, part => Encoding.UTF8.GetBytes(part.Value));
+                bytes["word/media/image.png"] = TestFixtures.CreateTinyStoredRgbPng();
+                using var input = TestFixtures.CreateZipPackage(bytes);
+                using var package = OoxPackage.Open(input, default);
+                var document = new DocxReader().Read(package, diagnostics.Add, default, mode);
+                return renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            }
+        }
+
+        static Match ReadStroke(PdfPage page) => Regex.Matches(page.Content,
+            @"(?m)^72 (?<y>[\d.]+) m 432 \k<y> l S\r?$").Cast<Match>().Single();
+
+        static int ImageOffset(PdfPage page) => page.Content.IndexOf('/' + page.Images.Single().ResourceName + " Do", StringComparison.Ordinal);
+
+        static string Rule(bool behind, int height = 0, int offset = 254000, string transform = "", string runProperties = "") => $$"""
+            <w:r>{{runProperties}}<w:drawing><wp:anchor behindDoc="{{(behind ? 1 : 0)}}" simplePos="0">
+              <wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH>
+              <wp:positionV relativeFrom="paragraph"><wp:posOffset>{{offset}}</wp:posOffset></wp:positionV>
+              <wp:extent cx="4572000" cy="{{height}}"/><wp:wrapNone/><wp:docPr id="1" name="Header rule"/>
+              <a:graphic><a:graphicData uri="{{WordprocessingShapeNamespace}}"><wps:wsp><wps:cNvCnPr/><wps:spPr>
+                <a:xfrm {{transform}}><a:off x="0" y="0"/><a:ext cx="4572000" cy="{{height}}"/></a:xfrm>
+                <a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom>
+                <a:ln w="25400"><a:solidFill><a:srgbClr val="D04020"/></a:solidFill></a:ln>
+              </wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>
+            </wp:anchor></w:drawing></w:r>
+            """;
+    }
+
     public static void DocxPositionedHeaderTablesClearColumnsAndKeepBodyInkOnTheSheet()
     {
         const string header = "PageHeader", leftTable = "LeftTable", rightTable = "RightTable";

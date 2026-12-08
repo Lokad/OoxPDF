@@ -178,7 +178,7 @@ internal sealed partial class DocxReader
             cancellationToken.ThrowIfCancellationRequested();
             if (EnumerateFloatingAnchors(probeDocument, cancellationToken)
                 .Any(anchor => IsUnsupportedFloatingDrawingAnchor(anchor, probeRelationships,
-                    HasDrawingPageOwner(anchor), cancellationToken, supportsPageHeaderWrap, resolvedStyles.RunThemeColors)))
+                    HasDrawingPageOwner(anchor), cancellationToken, supportsPageHeaderWrap, resolvedStyles)))
             {
                 Emit("DOCX_UNSUPPORTED_FLOATING_DRAWING", "floating drawing", probePartName, "Ignored");
             }
@@ -401,14 +401,16 @@ internal sealed partial class DocxReader
     }
 
     private static bool IsUnsupportedFloatingDrawingAnchor(XElement anchor, IReadOnlyDictionary<string, OoxRelationship> relationships,
-        bool hasPageOwner, CancellationToken token, bool supportsPageHeaderWrap, IReadOnlyDictionary<string, string>? themeColors)
+        bool hasPageOwner, CancellationToken token, bool supportsPageHeaderWrap, DocxStyleSet styles)
     {
+        if (hasPageOwner && ReadHeaderRuleStroke(anchor, styles) is not null) return false;
         XElement? extent = anchor.Element(WordprocessingDrawingNamespace + "extent");
         if (!HasPositiveEmuAttribute(extent, "cx") || !HasPositiveEmuAttribute(extent, "cy"))
         {
             return true;
         }
 
+        var themeColors = styles.RunThemeColors;
         if (supportsPageHeaderWrap && ReadPageHeaderWrapFill(anchor, themeColors, token) is not null ||
             hasPageOwner && (ReadBodyWrapFill(anchor, themeColors, token, out _) is not null ||
                 ReadCellSquareWrapFill(anchor, themeColors, token) is not null ||
