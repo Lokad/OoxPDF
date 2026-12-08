@@ -2551,12 +2551,22 @@ internal static class DocxGlyphlessAnchorTests
             const string permissionEnd = """<w:permEnd w:id="901"/>""";
             const string runStart = "<w:r>", runEnd = "</w:r>";
             string packed = left.TrimEnd()[..^runEnd.Length] + right[runStart.Length..];
+            const string smartTagStart = """<w:smartTag w:uri="urn:test" w:element="opening"><w:smartTagPr/>""";
+            const string smartTagEnd = "</w:smartTag>";
+            const string customStart = """<w:customXml w:uri="urn:test" w:element="opening"><w:customXmlPr/>""";
+            const string customEnd = "</w:customXml>";
+            const string controlStart = "<w:sdt><w:sdtPr/><w:sdtContent>";
+            const string controlEnd = "</w:sdtContent></w:sdt>";
             foreach (string equivalent in new[]
             {
                 left + bookmarkStart + bookmarkEnd + right,
                 left + bookmarkStart + right + bookmarkEnd,
                 left + proofStart + right + proofEnd,
                 left + permissionStart + right + permissionEnd,
+                left + smartTagStart + right + smartTagEnd,
+                left + customStart + right + customEnd,
+                smartTagStart + left + bookmarkStart + proofStart + controlStart + right + controlEnd +
+                    proofEnd + bookmarkEnd + smartTagEnd,
                 packed
             })
             {
@@ -2573,6 +2583,10 @@ internal static class DocxGlyphlessAnchorTests
 
             var interrupted = Render(left + "<w:r><w:t>Opening text </w:t></w:r>" + right);
             TestAssert.Equal(Render("<w:r><w:t>Opening text </w:t></w:r>").Content, interrupted.Content);
+            var wrappedInterruption = Render(left + smartTagStart + "<w:r><w:t>Opening text </w:t></w:r>" + right + smartTagEnd);
+            TestAssert.Equal(interrupted.Content, wrappedInterruption.Content);
+            TestAssert.True(diagnostics.Any(diagnostic => diagnostic.Id == unsupported),
+                "Text inside the stored wrapper still separates the opening drawings.");
 
             const string shortText = "<w:r><w:t>Short control</w:t></w:r>";
             var single = Render(left, shortText);

@@ -766,11 +766,12 @@ internal sealed partial class DocxReader
     {
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
         if (anchor.Element(wp + "wrapSquare") is null ||
-            anchor.Parent?.Parent?.Parent is not { } paragraph || paragraph.Name != w + "p" ||
+            anchor.Parent?.Parent is not { } run || run.Name != w + "r" ||
+            DocxSourceXml.FindInlineSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
             paragraph.Parent?.Name != w + "body") return false;
 
         // The first anchor keeps its single-shape path. The pair owns exactly
-        // two consecutive opening drawings, regardless of their run boundaries.
+        // two consecutive opening drawings in stored paragraph order.
         var prefix = EnumerateOpeningBodyDrawingAnchors(paragraph, token).Take(3).ToArray();
         return prefix is [var first, var second] && anchor == second &&
             IsOpeningSquare(first) && IsOpeningSquare(second);
@@ -785,12 +786,8 @@ internal sealed partial class DocxReader
     private static IEnumerable<XElement> EnumerateOpeningBodyDrawingAnchors(XElement paragraph, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
-        foreach (XElement run in paragraph.Elements())
+        foreach (XElement run in StoredOpeningItems(paragraph))
         {
-            token.ThrowIfCancellationRequested();
-            // These markers retain their source positions without separating the drawings.
-            if (run.Name == w + "pPr" || DocxSourceXml.IsBookmarkMarker(run) ||
-                DocxSourceXml.IsNonPrintingMarker(run)) continue;
             if (run.Name != w + "r") yield break;
 
             bool hasPayload = false;
@@ -804,6 +801,21 @@ internal sealed partial class DocxReader
                 yield return anchor;
             }
             if (!hasPayload) yield break;
+        }
+
+        IEnumerable<XElement> StoredOpeningItems(XElement owner)
+        {
+            foreach (XElement child in DocxSourceXml.StoredChildren(owner, inlineSdtBoundaries: true))
+            {
+                token.ThrowIfCancellationRequested();
+                if ((owner == paragraph && child.Name == w + "pPr") || DocxSourceXml.IsBookmarkMarker(child) ||
+                    DocxSourceXml.IsNonPrintingMarker(child)) continue;
+                if (DocxSourceXml.IsTransparentInlineContainer(child))
+                {
+                    foreach (XElement item in StoredOpeningItems(child)) yield return item;
+                }
+                else yield return child;
+            }
         }
     }
 
