@@ -1405,6 +1405,78 @@ internal static class DocxSectionNavigationTests
         }
     }
 
+    public static void DocxContinuousColumnPrefixKeepsTheOutgoingFooterBeforeKeptContent()
+    {
+        const string prefixLabel = "FITTING PREFIX", keptLabel = "KEPT LINE 1";
+        const string firstFooter = "INCOMING FIRST", defaultFooter = "INCOMING DEFAULT";
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in Modes)
+        {
+            var fitting = RenderPrefix(mode, 12);
+            TestAssert.Equal(2, fitting.Length);
+            TestAssert.Contains("FIRST SECTION DEFAULT", Text(fitting[0]));
+            TestAssert.DoesNotContain("INCOMING", Text(fitting[0]));
+            TestAssert.DoesNotContain(keptLabel, Text(fitting[0]));
+            TestAssert.Contains(defaultFooter, Text(fitting[1]));
+            TestAssert.DoesNotContain(firstFooter, Text(fitting[1]));
+            var last = PortableRenderingTests.ReadPaintedSourceLabel(fitting[0], "OUTGOING 16")[0].Origin;
+            var prefix = PortableRenderingTests.ReadPaintedSourceLabel(fitting[0], prefixLabel)[0].Origin;
+            var kept = PortableRenderingTests.ReadPaintedSourceLabel(fitting[1], keptLabel)[0].Origin;
+            TestAssert.Equal(last.X, prefix.X);
+            TestAssert.Equal(last.X, kept.X);
+            TestAssert.Equal(12d, Math.Round(last.Y - prefix.Y, 3));
+            TestAssert.Contains("KEPT LINE 6", Text(fitting[1]));
+            TestAssert.Contains("AFTER KEPT", Text(fitting[1]));
+
+            var tooTall = RenderPrefix(mode, 42);
+            TestAssert.Contains("FIRST SECTION DEFAULT", Text(tooTall[0]));
+            TestAssert.DoesNotContain(prefixLabel, Text(tooTall[0]));
+            TestAssert.Contains(firstFooter, Text(tooTall[1]));
+            PortableRenderingTests.ReadPaintedSourceLabel(tooTall[1], prefixLabel);
+        }
+
+        PdfPage[] RenderPrefix(OoxPdfDocxMarkupMode mode, int prefixHeight)
+        {
+            PdfPage[] pages = [];
+            WithMutation("two-title", (parts, xml) =>
+            {
+                XElement body = xml.Root!.Element(W + "body")!;
+                XElement outgoing = body.Elements(W + "p").First().Element(W + "pPr")!.Element(W + "sectPr")!;
+                XElement incoming = body.Element(W + "sectPr")!;
+                foreach (var section in new[] { outgoing, incoming })
+                {
+                    section.Element(W + "pgSz")!.ReplaceAttributes(new XAttribute(W + "w", 12240), new XAttribute(W + "h", 6000));
+                    section.Element(W + "pgMar")!.ReplaceAttributes(new[] { "top", "bottom", "left", "right", "header", "footer" }
+                        .Select(edge => new XAttribute(W + edge, edge is "header" or "footer" ? 360 : 720)));
+                }
+                outgoing.Element(W + "type")!.Remove();
+                incoming.Element(W + "type")!.SetAttributeValue(W + "val", "continuous");
+                incoming.SetElementValue(W + "pgNumType", null);
+                incoming.Add(new XElement(W + "pgNumType", new XAttribute(W + "start", 1)));
+                incoming.SetElementValue(W + "cols", null);
+                incoming.Add(new XElement(W + "cols", new XAttribute(W + "num", 2), new XAttribute(W + "space", 720)));
+                incoming.Elements(W + "footerReference").Remove();
+                AddFooter(parts, incoming, "default", defaultFooter);
+                AddFooter(parts, incoming, "first", firstFooter);
+
+                var prefix = SectionRestartParagraph(prefixLabel);
+                prefix.Element(W + "pPr")!.Element(W + "spacing")!.SetAttributeValue(W + "line", prefixHeight * 20);
+                var kept = new XElement(W + "p",
+                    new XElement(W + "pPr", new XElement(W + "keepLines"), SectionRestartSpacing()),
+                    new XElement(W + "r", new XElement(W + "br", new XAttribute(W + "type", "column")),
+                        Enumerable.Range(1, 6).SelectMany(line => line == 1
+                            ? new[] { new XElement(W + "t", keptLabel) }
+                            : new[] { new XElement(W + "br"), new XElement(W + "t", $"KEPT LINE {line}") })));
+                body.ReplaceNodes(Enumerable.Range(1, 16).Select(line => SectionRestartParagraph($"OUTGOING {line}")),
+                    new XElement(W + "p", new XElement(W + "pPr", SectionRestartSpacing(), new XElement(outgoing))),
+                    prefix, kept, SectionRestartParagraph("AFTER KEPT"), incoming);
+            }, path => pages = Render(path, mode, new DocxRenderer(fonts, mode,
+                mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)));
+            return pages;
+        }
+    }
+
     public static void DocxContinuousSectionRestartsWhenItsFirstSquareAnchorOwnsAFreshPage()
     {
         XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace;

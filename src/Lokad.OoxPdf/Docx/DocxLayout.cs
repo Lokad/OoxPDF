@@ -2185,6 +2185,76 @@ internal sealed partial class DocxLayoutEngine
             return remainingBreaks == 0;
         }
 
+        DocxBalancedColumnPlan? PlanTerminalColumnPrefixBeforeKeptBreak(DocxSectionBreakElement sectionBreak,
+            DocxPageGeometry incoming, int start, out double? replacesCarrierAt)
+        {
+            replacesCarrierAt = null;
+            if (!useSourceSectionStarts || textMeasurer is null || hasNormalNotes || usePositionedStaticTables ||
+                currentItems.Count < 2 || currentItems[^2] is not DocxTextLineLayout outgoing ||
+                !DocxInlineLineGeometry.HasTextOrMath(outgoing) ||
+                paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1 ||
+                !HasMatchingSectionPageBox(page, incoming) ||
+                !HasMatchingStaticDistances(page.PageSettings, incoming.PageSettings) ||
+                page.PageSettings.PageNumberFormat != incoming.PageSettings.PageNumberFormat ||
+                incoming.PageSettings.PageNumberStart is { } restart && restart != CurrentPageNumber().Displayed ||
+                incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width ||
+                ResolveBodyWrapBands() is not null || !sectionBreak.HasPropertyOnlyParagraphCarrier ||
+                currentItems[^1] is not DocxTextLineLayout
+                    { SourceBlockIndex: int carrierIndex, LineHeightSource: DocxLineHeightSource.ExactLineSpacing,
+                        IsFirstParagraphLine: true, AppliedBeforeSpacing: 0d, ParagraphAfterSpacing: 0d,
+                        LineHeight: > 0d and var carrierHeight, SourceParagraph: { Shading: null,
+                            Revisions.Count: 0, PropertyRevision: null, ListLabel: null,
+                            BookmarkAnchors.Count: 0, CommentRanges.Count: 0, InlineReferences.Count: 0, DrawingOwners.Count: 0 } } carrier ||
+                carrierIndex != start - 2 || DocxInlineLineGeometry.HasTextOrMath(carrier))
+                return null;
+
+            int end = start;
+            while (end < document.BodyElements.Count && IsMeasuredColumnParagraph(document.BodyElements[end]))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                end++;
+            }
+
+            // The outgoing sheet must actually admit the prefix. The authored
+            // column break then owns the next frame and the usual KeepLines
+            // admission can defer that whole paragraph to the fresh sheet.
+            if (end == start || end + 1 >= document.BodyElements.Count ||
+                document.BodyElements[end] is not DocxManualBreakElement
+                    { SourceKind: DocxBreakSourceKind.RunBreak, Value: "column", BreakCount: 1, Revisions.Count: 0,
+                        BreakParagraph: null, OutgoingEmptyLine: null } ||
+                document.BodyElements[end + 1] is not DocxParagraphElement
+                    { Paragraph: { KeepRules.KeepLines: true, KeepRules.KeepNext: not true } kept } ||
+                !IsMeasuredColumnParagraph(document.BodyElements[end + 1], allowKeeps: true))
+                return null;
+            for (int index = end + 2; index < document.BodyElements.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsMeasuredColumnParagraph(document.BodyElements[index])) return null;
+            }
+
+            // The inkless section mark and the first visible incoming line
+            // share the final outgoing slot in this admitted composition.
+            double prefixTop = cursorY + carrierHeight;
+            double remaining = prefixTop - CurrentParagraphFrameBottom();
+            int number = ProjectCurrentPageNumber();
+            var fresh = CreatePageFrame([], owner: incoming) with { SectionFirstPageNumber = number };
+            double freshHeight = incoming.Height - incoming.MarginTop - incoming.MarginBottom -
+                ResolveStaticDisplacement(fresh, number + 1, header: true) -
+                ResolveStaticDisplacement(fresh, number + 1, header: false);
+            double keptBefore = ResolveParagraphSpacingProfile(null, kept, 0d, 1d).AppliedBeforeSpacing;
+            double keptHeight = keptBefore + EstimateKeepChainHeight(document.BodyElements, [end + 1], kept,
+                right.Width, textMeasurer, defaultTabStopPoints, CurrentPageNumber(), 1d, scaleExactBodyAdvances: false,
+                remaining, freshHeight, allowAutomaticMinimumGridPlacement: false, cancellationToken, false, out _);
+            if (FitsLineAdvance(keptHeight, remaining) || !FitsLineAdvance(keptHeight, freshHeight))
+                return null;
+
+            var plan = MeasureBalancedColumnPlan(document.BodyElements, start, end, left.Width, remaining, textMeasurer,
+                defaultTabStopPoints, CurrentPageNumber(), document.Settings.CompatibilityMode == 15, cancellationToken,
+                null, out _, keepFirstColumn: true);
+            if (plan is not null) replacesCarrierAt = prefixTop;
+            return plan;
+        }
+
         DocxBalancedColumnPlan? PlanTerminalWrappedColumnBand(DocxPageGeometry incoming, int start, double top)
         {
             if (textMeasurer is null || hasNormalNotes || !HasCompatibleColumnBandFrame(incoming) ||
@@ -2765,6 +2835,7 @@ internal sealed partial class DocxLayoutEngine
                         DocxPageGeometry nextGeometry = ResolveSectionGeometry(document, following, reserveMarkupMargin,
                             retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
                         bool opensBeforePositionedHeader;
+                        double? replacesCarrierAt = null;
                         if (!HasMatchingSectionPaperSize(page, nextGeometry))
                         {
                             // Each physical page has one paper size.
@@ -2787,11 +2858,15 @@ internal sealed partial class DocxLayoutEngine
                             (incomingBalance = PlanHiddenAnchorColumnBand(nextGeometry, elementIndex + 1,
                                 cursorY - pendingSpacingAfter)) is not null ||
                             (incomingBalance = PlanTerminalWrappedColumnBand(nextGeometry, elementIndex + 1,
-                                cursorY - pendingSpacingAfter)) is not null)
+                                cursorY - pendingSpacingAfter)) is not null ||
+                            (incomingBalance = PlanTerminalColumnPrefixBeforeKeptBreak(sectionBreak, nextGeometry, elementIndex + 1,
+                                out replacesCarrierAt)) is not null)
                         {
                             // The incoming continuous section owns these live
                             // column origins. The preceding section owns the sheet.
-                            double top = opensBeforePositionedHeader ? cursorY : cursorY - pendingSpacingAfter;
+                            double top = replacesCarrierAt ?? (opensBeforePositionedHeader ? cursorY : cursorY - pendingSpacingAfter);
+                            if (replacesCarrierAt is not null)
+                                currentItems.RemoveAt(currentItems.Count - 1);
                             incomingColumnBand = new(elementIndex + 1, top, nextGeometry.ColumnFrames)
                             { IsSequentialBeforeNextPage = opensSequentialColumnBand };
                             boundaryType = followingType;
