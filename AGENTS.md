@@ -101,6 +101,8 @@ Use `--test-set <file.json>` for a JSON array of exact method names in one run.
 `tools/RunQualificationTests.py` runs that array on an existing frozen artifact
 on Windows or Ubuntu and binds the test report to its inputs. Use
 `--portable-environment` with an existing binding for pinned portable fonts.
+Exact test and conversion receipts record that binding and verify the fonts
+before and after execution.
 Use `--expected-skips <file.json>` for selected method names mapped to their
 exact environment skip reasons. At least one selected test must pass.
 For a freeze outside the workspace, pass its absolute path and

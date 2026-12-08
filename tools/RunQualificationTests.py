@@ -9,7 +9,7 @@ import sys
 
 from BindHostedPackage import FRAMEWORKS, REPOSITORY, pin, publish_json, read, require
 from CheckHostedPackage import checked, physical
-from QualificationRuntime import bind_runtime, check_runtime_files
+from QualificationRuntime import bind_portable_environment, bind_runtime, check_runtime_files
 
 
 def run(runtime, test_set, output, portable_environment, dotnet, identity_sha256=None, skip_expectations=None):
@@ -40,16 +40,7 @@ def run(runtime, test_set, output, portable_environment, dotnet, identity_sha256
         expected_skips = read(checked(skip_policy))
         require(isinstance(expected_skips, dict) and all(name in methods and isinstance(reason, str) and reason.strip()
                 for name, reason in expected_skips.items()), "Expected skip reasons for selected exact test names")
-    cwd = REPOSITORY
-    environment_pin = None
-    fonts = []
-    if portable_environment is not None:
-        environment_pin = pin(physical(portable_environment))
-        portable = read(checked(environment_pin))
-        cwd = REPOSITORY / physical(Path(portable["PortableWorkdir"]))
-        fonts = portable["Fonts"]
-        for font in fonts:
-            checked(font)
+    cwd, environment_pin, fonts = bind_portable_environment(portable_environment)
 
     parent = physical(output.parent)
     require(parent.is_relative_to(Path("artifacts")), "Expected a fresh output in artifacts/")

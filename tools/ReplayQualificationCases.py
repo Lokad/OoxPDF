@@ -9,7 +9,7 @@ import sys
 
 from BindHostedPackage import FRAMEWORKS, REPOSITORY, pin, publish_json, read, require
 from CheckHostedPackage import checked, physical
-from QualificationRuntime import bind_runtime, check_runtime_files
+from QualificationRuntime import bind_portable_environment, bind_runtime, check_runtime_files
 
 
 def replay(runtime, manifest, output, portable_environment, dotnet, identity_sha256=None):
@@ -38,12 +38,7 @@ def replay(runtime, manifest, output, portable_environment, dotnet, identity_sha
         cases[name] = (checked(asset), asset, args)
 
     host = "windows" if sys.platform == "win32" else "ubuntu"
-    workdir = REPOSITORY
-    if portable_environment is not None:
-        portable = read(physical(portable_environment))
-        workdir = REPOSITORY / physical(Path(portable["PortableWorkdir"]))
-        for font in portable["Fonts"]:
-            checked(font)
+    workdir, environment_pin, fonts = bind_portable_environment(portable_environment)
 
     parent = physical(output.parent)
     require(Path("artifacts") in (parent, *parent.parents), "Expected a fresh output in artifacts/")
@@ -64,8 +59,13 @@ def replay(runtime, manifest, output, portable_environment, dotnet, identity_sha
         require(pin(source) == asset, f"Case input changed during conversion: {name}")
         checks[name] = dict(Source=asset, Pdf=pin(pdf), Diagnostics=pin(diagnostics), StrictExit=result.returncode)
     check_runtime_files(runtime, {**assets, "identity.json": identity_pin["Sha256"]})
-    checked(manifest_pin)
-    publish_json(output / "evidence.json", dict(Host=host, Runtime=identity_pin, Manifest=manifest_pin, Checks=checks))
+    for asset in [manifest_pin, *fonts]:
+        checked(asset)
+    evidence = dict(Host=host, Runtime=identity_pin, Manifest=manifest_pin, Checks=checks)
+    if environment_pin is not None:
+        checked(environment_pin)
+        evidence["PortableEnvironment"] = environment_pin
+    publish_json(output / "evidence.json", evidence)
     if not any(scratch.iterdir()):
         scratch.rmdir()
     print(f"Converted {len(checks)} exact {host} cases with the frozen {framework} CLI.")

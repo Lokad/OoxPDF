@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 import re
 
-from BindHostedPackage import REPOSITORY, pin, require
-from CheckHostedPackage import physical
+from BindHostedPackage import REPOSITORY, pin, read, require
+from CheckHostedPackage import checked, physical
 
 
 def bind_runtime(directory, identity_sha256):
@@ -26,6 +26,18 @@ def bind_runtime(directory, identity_sha256):
     require(identity_sha256 is None or identity_pin["Sha256"] == identity_sha256.upper(),
             f"Recorded runtime identity digest differs: {path}")
     return directory, identity_pin, json.loads(data)
+
+
+def bind_portable_environment(path):
+    if path is None:
+        return REPOSITORY, None, []
+    binding = pin(physical(path))
+    portable = read(checked(binding))
+    directory = REPOSITORY / physical(Path(portable["PortableWorkdir"]))
+    fonts = portable["Fonts"]
+    for font in fonts:
+        checked(font)
+    return directory, binding, fonts
 
 
 def check_runtime_files(directory, hashes):
