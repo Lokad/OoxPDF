@@ -659,13 +659,13 @@ internal sealed partial class DocxLayoutEngine
                 var placed = layouts[i];
                 if (applied?.SquareRectangle is { } square && ReferenceEquals(square.Drawing, drawing))
                 {
-                    if (ConfirmCellSquareWrap(placed, squareOwner, square, pages[squarePage], cancellationToken,
+                    if (ConfirmCellSquareWrap(placed, squareOwner, square, pages[squarePage], textMeasurer, cancellationToken,
                             out var clip))
                         layouts[i] = placed with { CellClip = clip, CellWrapClearance = applied,
                             AdmittedCellSquareWrapRectangle = true };
                 }
                 else if (applied is null && MeasureCellSquareWrap(placed, squareOwner, pages[squarePage],
-                    paragraphSpacingScale) is { } requested)
+                    paragraphSpacingScale, textMeasurer, cancellationToken) is { } requested)
                     layouts[i] = placed with { CellWrapClearance = requested };
                 continue;
             }
@@ -1463,6 +1463,11 @@ internal sealed partial class DocxLayoutEngine
                 DocxFloatingDrawing.IsSupportedTextRelativePercentageOffset(verticalRelativeFrom, drawing.VerticalOffsetFraction, horizontal: false));
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
             verticalRelativeFrom, anchorPage, anchorPageIndex, paragraphReferenceBounds ?? sourceBlock, hasLineOffset ? textFrame : null);
+        if (useCellContentEdge && drawing.IsCellSquareWrapRectangle && horizontalAlign == "right" &&
+            bodyCellAnchor is { Cell: { } squareCell })
+            verticalReference = new(squareCell.Y + squareCell.Height - ResolveTableCellTopBorderContentInset(squareCell.Cell, paragraphSpacingScale),
+                squareCell.Y + ResolveSquareCellBottomBorderWidth(squareCell.Cell));
+
         if (usesCellContentEdge && string.Equals(verticalRelativeFrom, "paragraph", StringComparison.OrdinalIgnoreCase) &&
             string.IsNullOrEmpty(verticalAlign) && drawing.VerticalOffsetValue is not null && drawing.VerticalOffsetFraction is null &&
             bodyCellAnchor is { Cell.Cell.VerticalAlignment: DocxTableCellVerticalAlignment.Center,

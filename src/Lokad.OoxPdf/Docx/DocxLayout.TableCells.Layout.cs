@@ -539,7 +539,7 @@ internal sealed partial class DocxLayoutEngine
 
         IReadOnlyList<DocxParagraph> paragraphs = DocxTableCellContent.GetMetricParagraphs(bodyElements, hiddenMark is not null);
         double baselineInset = ResolveTableCellFirstBaselineInset(paragraphs, textMeasurer);
-        if (squareWrap is { CrossesPhysicalPage: false } square) paddingLeft += square.Width;
+        if (squareWrap is { CrossesPhysicalPage: false, IsRightAligned: false } square) paddingLeft += square.Width;
         double textWidth = Math.Max(1d, cellWidth - paddingLeft - paddingRight);
         double startBaselineY = cellY + cellHeight - baselineInset - paddingTop;
         var dependencies = DocxFieldText.GetDependencies(bodyElements, context.CancellationToken);

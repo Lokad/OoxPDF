@@ -96,6 +96,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   when that paragraph's measured text clears the rectangle.
   An eligible no-wrap rectangle in a direct body table cell follows the
   visible line into its row fragment and can paint below that fragment.
+  An eligible right- and bottom-aligned square can extend an automatic body
+  row when it fits inside the borders, the right margins agree, and the
+  existing text stays clear. The measured text stays in place.
   Square-wrapped opening pictures can split plain static text across both sides
   when it fits on the existing row.
   Eligible column-relative square pictures and fixed textboxes wrap an opening

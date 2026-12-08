@@ -6,7 +6,10 @@ internal readonly record struct DocxCellWrapPicture(int SourceLineIndex, DocxVer
     double CharacterInset, double LineTopInset);
 
 internal sealed record DocxCellSquareWrapRectangle(DocxFloatingDrawing Drawing, double Width, double Height,
-    double ContentHeight, int PageIndex, DocxTextLineLayout SourceLine, bool CrossesPhysicalPage = false);
+    double ContentHeight, int PageIndex, DocxTextLineLayout SourceLine, bool CrossesPhysicalPage = false)
+{
+    public bool IsRightAligned => Drawing.EffectiveHorizontalAlignValue == "right";
+}
 
 internal sealed record DocxCellWrapClearance(DocxTableCell Cell,
     IReadOnlyList<DocxTextLineLayout> Lines, int ImageCount, double[] LineOffsets, bool FromFragmentedRow,
@@ -26,24 +29,21 @@ internal sealed partial class DocxLayoutEngine
         DocxDrawingTextFrame Frame, DocxVerticalWrapBand Band, DocxMeasuredCellAnchor Anchor);
 
     private static DocxCellWrapClearance? MeasureCellSquareWrap(DocxFloatingDrawingLayout placed,
-        DocxMeasuredCellAnchor owner, DocxLayoutPage page, double scale)
+        DocxMeasuredCellAnchor owner, DocxLayoutPage page, double scale, IDocxTextMeasurer? textMeasurer,
+        CancellationToken token)
     {
         if (scale != 1d || page.ColumnFrames.Count != 1 || page.PlacedRelatedStories.Count != 0 ||
             HasStaticSectionContent(page.PageSettings) || owner.Row.Table.SourceBlockIndex < 0 ||
             owner.Row is not { FragmentCount: 1, IsHeader: false, RevisionCount: 0 } ||
             !HasAutomaticTableRowHeight(owner.Row.DeclaredHeightPoints, owner.Row.HeightRuleValue) ||
             owner.Cell is not { VisualOwnership: DocxTableCellVisualOwnership.OwnCell, Cell: {
-                VerticalAlignment: DocxTableCellVerticalAlignment.Bottom, ParticipatesInVerticalMerge: false,
+                ParticipatesInVerticalMerge: false,
                 NoWrap: false, FitText: false, HasHorizontalTextDirection: true, Revisions.Count: 0 } cell } ||
             placed is not { ExtentWidthPoints: > 0d and double width, ExtentHeightPoints: > 0d and double height,
-                HorizontalOffsetPoints: 0d, VerticalOffsetPoints: 0d,
                 DistanceTopPoints: null or 0d, DistanceBottomPoints: null or 0d,
                 DistanceLeftPoints: null or 0d, DistanceRightPoints: null or 0d } ||
             placed.Drawing is not { Revisions.Count: 0, TextBoxBackingFill.Alpha: 1d,
-                WrapEffectExtentPoints: (0d, 0d, 0d, 0d) } ||
-            owner.Cell.TextLines is not [{ SourceParagraph: { Shading: null, InlineReferences.Count: 0 } } line] ||
-            line.SourceParagraph is not { SpacingBeforePoints: 0d, SpacingAfterPoints: 0d } paragraph ||
-            !DocxPlainBodyFrame.HasFixedLineFlow(paragraph) || !DocxPlainBodyFrame.IsPlainParagraph(paragraph))
+                WrapEffectExtentPoints: (0d, 0d, 0d, 0d) })
             return null;
 
         double start = owner.Cell.X + owner.Cell.ContentPaddingLeft;
@@ -53,8 +53,35 @@ internal sealed partial class DocxLayoutEngine
         if (!(start + width < end)) return null;
 
         int anchorPage = owner.Bounds.FirstPageIndex;
+        double availableHeight = Math.Min(owner.Row.Table.PageContentHeight, rowTop - page.MarginBottom);
+        if (placed.Drawing.EffectiveHorizontalAlignValue == "right")
+        {
+            const double rounding = .000001d;
+            double outerHeight = contentHeight + ResolveTableCellTopBorderContentInset(cell, scale) +
+                ResolveSquareCellBottomBorderWidth(cell);
+            // Only admit the measured row floor when it keeps the rectangle
+            // beside existing text inside both coincident right edges.
+            if (!FitsLineAdvance(outerHeight, availableHeight) || outerHeight <= owner.Row.Height + rounding ||
+                placed.PlacedX is not double left || Math.Abs(left + width - end) > rounding ||
+                owner.Row is not { Cells.Count: 1, FootnoteReservations.Count: 0, Table.CellSpacingPoints: null or 0d } ||
+                owner.Cell is not { ContentPaddingTop: 0d, ContentPaddingBottom: 0d, DrawingAnchors.Count: 1 } ||
+                cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top ||
+                owner.Cell.TextLines.Count == 0 || !CellTextClearsRightSquare(owner.Cell, left, textMeasurer, token))
+                return null;
+
+            return new(cell, [], 0, [], false, new Dictionary<DocxFloatingDrawing, DocxCellWrapPicture>())
+            {
+                SquareRectangle = new(placed.Drawing, width, height, contentHeight, anchorPage, owner.Cell.TextLines[0])
+            };
+        }
+
+        if (cell.VerticalAlignment != DocxTableCellVerticalAlignment.Bottom ||
+            placed is not { HorizontalOffsetPoints: 0d, VerticalOffsetPoints: 0d } ||
+            owner.Cell.TextLines is not [var line] || !IsPlainSquareCellLine(line))
+            return null;
+
         bool crossesPaper = false;
-        if (!FitsLineAdvance(contentHeight, Math.Min(owner.Row.Table.PageContentHeight, rowTop - page.MarginBottom)))
+        if (!FitsLineAdvance(contentHeight, availableHeight))
         {
             // A standalone row that carries a rectangle taller than the
             // fresh physical frame owns one sheet. Preserve the unreflowed
@@ -79,13 +106,12 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static bool ConfirmCellSquareWrap(DocxFloatingDrawingLayout drawing, DocxMeasuredCellAnchor owner,
-        DocxCellSquareWrapRectangle square, DocxLayoutPage page, CancellationToken token,
+        DocxCellSquareWrapRectangle square, DocxLayoutPage page, IDocxTextMeasurer? textMeasurer, CancellationToken token,
         out PdfRectangle clip)
     {
         clip = default;
         if (owner.Row.FragmentCount != 1 || owner.Bounds.FirstPageIndex != square.PageIndex ||
             drawing is not { PlacedX: double left, PlacedTop: double top } ||
-            left != owner.Cell.X + owner.Cell.ContentPaddingLeft ||
             drawing.WrapExclusionX != left || drawing.WrapExclusionTop != top ||
             drawing.WrapExclusionWidth != square.Width || drawing.WrapExclusionHeight != square.Height ||
             owner.Cell.TextLines.Count == 0) return false;
@@ -98,6 +124,19 @@ internal sealed partial class DocxLayoutEngine
             top > viewport.Y + viewport.Height + rounding || bottom < viewport.Y - rounding ||
             left < 0d || right > page.Width || top > page.Height)
             return false;
+        if (square.IsRightAligned)
+        {
+            double cellTop = owner.Cell.Y + owner.Cell.Height - ResolveTableCellTopBorderContentInset(owner.Cell.Cell, 1d);
+            double cellBottom = owner.Cell.Y + ResolveSquareCellBottomBorderWidth(owner.Cell.Cell);
+            if (Math.Abs(right - (owner.Cell.X + owner.Cell.Width - owner.Cell.ContentPaddingRight)) > rounding ||
+                Math.Abs(bottom - cellBottom) > rounding || Math.Abs(top - cellTop) > rounding ||
+                bottom < page.MarginBottom - rounding || !CellTextClearsRightSquare(owner.Cell, left, textMeasurer, token))
+                return false;
+
+            clip = new(viewport.X, viewport.Y, viewport.Width, viewport.Height);
+            return true;
+        }
+        if (left != owner.Cell.X + owner.Cell.ContentPaddingLeft) return false;
         if (square.CrossesPhysicalPage)
         {
             if (bottom >= 0d || Math.Abs(owner.Row.Y + owner.Row.Height - (page.Height - page.MarginTop)) > rounding ||
@@ -137,6 +176,38 @@ internal sealed partial class DocxLayoutEngine
             .SelectMany(line => line.Text.Where(ch => !char.IsWhiteSpace(ch)))))
             return false;
         clip = new(viewport.X, viewport.Y, viewport.Width, viewport.Height);
+        return true;
+    }
+
+    private static double ResolveSquareCellBottomBorderWidth(DocxTableCell cell) =>
+        DocxTableBorderGeometry.ResolveVisibleWidth(DocxTableBorderGeometry.Find(cell.Borders, "bottom"));
+
+    private static bool IsPlainSquareCellLine(DocxTextLineLayout line) =>
+        line.SourceParagraph is { SpacingBeforePoints: 0d, SpacingAfterPoints: 0d,
+            Shading: null, InlineReferences.Count: 0 } paragraph &&
+        DocxPlainBodyFrame.HasFixedLineFlow(paragraph) && DocxPlainBodyFrame.IsPlainParagraph(paragraph);
+
+    private static bool CellTextClearsRightSquare(DocxTableCellLayout cell, double left,
+        IDocxTextMeasurer? textMeasurer, CancellationToken token)
+    {
+        if (textMeasurer is not DocxFontPlanTextMeasurer fontPlan ||
+            MeasureCellForeground(cell, token) is not { } foreground || foreground.X + foreground.Width >= left)
+            return false;
+
+        foreach (var line in cell.TextLines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!IsPlainSquareCellLine(line)) return false;
+            foreach (var segment in line.Segments)
+            {
+                if (string.IsNullOrWhiteSpace(segment.Text)) continue;
+                if (segment is not { Role: DocxTextSegmentRole.Text, FallbackFace: null } ||
+                    !fontPlan.TryMeasurePlainTextInkRightReach(new(segment.Text, segment.StyleRun,
+                        segment.SourceTextRunIndex, segment.SourceTextOffsetInRun), out double reach) ||
+                    segment.X + segment.Width + reach > left)
+                    return false;
+            }
+        }
         return true;
     }
 

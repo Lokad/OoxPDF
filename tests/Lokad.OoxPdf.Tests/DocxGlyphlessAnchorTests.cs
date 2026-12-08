@@ -5520,6 +5520,54 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxRightSquareExtendsItsRowWithoutMovingClearText()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var ordinary = Render();
+            var wrapped = Render(48);
+            foreach (string label in new[] { "First cell line", "Square owner", "Third cell line" })
+                TestAssert.Equal(FindLabel(ordinary, label), FindLabel(wrapped, label));
+
+            var fill = Regex.Match(wrapped.Single().Content, @"(?m)^528 ([.0-9]+) 48 48 re f\b");
+            TestAssert.True(fill.Success, "The square must fill the right side of the measured row.");
+            double bottom = double.Parse(fill.Groups[1].Value, CultureInfo.InvariantCulture);
+            TestAssert.True(Math.Abs(FindLabel(ordinary, "After table").Y - FindLabel(wrapped, "After table").Y - 12) < .001,
+                "The square extends the row by the difference in occupied height.");
+            TestAssert.True(FindLabel(wrapped, "Third cell line").Y > bottom && FindLabel(wrapped, "After table").Y < bottom,
+                "The third line remains beside the square and the following paragraph clears the row.");
+
+            TestAssert.Equal(ordinary.Single().Content, Render(24).Single().Content);
+            TestAssert.Equal(ordinary.Single().Content, Render(48, squareWidth: 492).Single().Content);
+            TestAssert.Equal(Render(grid: 10400).Single().Content, Render(48, grid: 10400).Single().Content);
+
+            PdfPage[] Render(int? height = null, int grid = 10800, int squareWidth = 48)
+            {
+                string spacing = RectangleOwnerSpacing(12);
+                string rectangle = height is not int extent ? string.Empty :
+                    OwnerRectangle(extent, false, """<wp:wrapSquare wrapText="bothSides"/>""", squareWidth)
+                        .Replace("<wp:anchor ", "<wp:anchor layoutInCell=\"1\" ", StringComparison.Ordinal)
+                        .Replace("""<wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset>""",
+                            """<wp:positionH relativeFrom="margin"><wp:align>right</wp:align>""", StringComparison.Ordinal)
+                        .Replace("""<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset>""",
+                            """<wp:positionV relativeFrom="margin"><wp:align>bottom</wp:align>""", StringComparison.Ordinal);
+                string body = $"""
+                    <w:tbl><w:tblPr><w:tblW w:w="{grid}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+                      <w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+                      </w:tblPr><w:tblGrid><w:gridCol w:w="{grid}"/></w:tblGrid>
+                      <w:tr><w:tc><w:tcPr><w:tcW w:w="{grid}" w:type="dxa"/></w:tcPr>
+                        {Paragraph("First cell line", spacing)}
+                        <w:p><w:pPr>{spacing}</w:pPr>{rectangle}<w:r><w:t>Square owner</w:t></w:r></w:p>
+                        {Paragraph("Third cell line", spacing)}
+                      </w:tc></w:tr></w:tbl>
+                    {Paragraph("After table", spacing)}
+                    """;
+                return RenderFrameBody(body, 15840, resolver, mode, geometry);
+            }
+        }
+    }
+
     public static void DocxStaticCellColumnPictureUsesItsMeasuredCellOrigin()
     {
         const int offset = 180, cellLeft = 72 + 156;
