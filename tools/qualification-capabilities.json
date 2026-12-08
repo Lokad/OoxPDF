@@ -7132,6 +7132,7 @@
   "docx-natural-table-width": [
     "=DocxAutomaticTableWidthCombinesCellPreferencesAndIntrinsicMinima",
     "=DocxAutomaticTableCompressionKeepsFixedNestedTableAndWholeWord",
+    "=DocxFittingExplicitAutoFitTableReservesContentBeforeTransferringSlack",
     "=DocxAbsoluteAutoFitTableUsesSavedGridToKeepContentTogether",
     "DocxTableLayoutStageNaturalAutoWidth",
     "DocxTableLayoutStageLineFitIgnoresRoundoffAndKeepsActualOverflow",

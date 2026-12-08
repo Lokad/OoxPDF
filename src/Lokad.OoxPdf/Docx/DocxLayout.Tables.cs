@@ -2486,6 +2486,9 @@ internal sealed partial class DocxLayoutEngine
             table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Dxa && textMeasurer is { } measurer &&
             TryFitColumnGrid(right - gridX, measurer) is { } fitted)
             return fitted;
+        if (resolvedColumns.Length > 1 && TryFitExplicitAutoFitContent(resolvedColumns))
+            return new DocxResolvedTableGrid(gridX, targetTableWidth, resolvedColumns, 1d, resolvedColumns)
+            { FitsNestedPictures = fitsNestedPictures };
 
         return new DocxResolvedTableGrid(gridX, targetTableWidth, effectiveColumns, scale, resolvedColumns)
         { FitsNestedPictures = fitsNestedPictures };
@@ -2598,6 +2601,41 @@ internal sealed partial class DocxLayoutEngine
             for (int column = 0; column < widths.Length; column++)
                 widths[column] = floors[column] + Math.Max(0d, widths[column] - floors[column]) * remainingShare;
             return true;
+        }
+
+        bool TryFitExplicitAutoFitContent(double[] columns)
+        {
+            if (physicalPageWidth is not { } paperWidth || gridX < 0d || gridX + targetTableWidth > paperWidth + .001d ||
+                table is not { LayoutValue: null or "autofit", HasExplicitGrid: true, HasFloatingPosition: false,
+                    EffectivePreferredWidth: (DocxTableWidthKind.Dxa, > 0d) } ||
+                Math.Abs(rawTableWidth - targetTableWidth) > .001d ||
+                Math.Abs(gridTableWidth - targetTableWidth) > .001d || textMeasurer is null)
+                return false;
+
+            var floors = new double[columns.Length];
+            for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
+            {
+                var row = table.Rows[rowIndex];
+                if (!IsRegularAutoFitWidthRow(row, columns.Length)) return false;
+                var rowPage = ResolveTableHeaderPageNumber(rowIndex, pageNumber, headerSourcePages);
+                for (int column = 0; column < columns.Length; column++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (row.Cells[column] is not { GridSpan: 1, HasVerticalMerge: false, NoWrapAffectsLayout: false,
+                            PreferredWidthKind: DocxTableWidthKind.Dxa, PreferredWidthPoints: > 0d and double preferred } cell ||
+                        Math.Abs(preferred * fixedScale - columns[column]) > .001d ||
+                        MeasureDonorWidth(cell, rowPage, textMeasurer) is not double width)
+                        return false;
+                    floors[column] = Math.Max(floors[column], width);
+                }
+            }
+
+            // Transfer only the space needed by unbreakable content. The
+            // explicit total stays fixed and neighboring tracks keep their floors.
+            double required = 0d;
+            for (int column = 0; column < columns.Length; column++)
+                required += Math.Max(0d, floors[column] - columns[column]);
+            return required > .001d && TryTransferColumnSlack(columns, floors, required);
         }
 
         double? MeasureDonorWidth(DocxTableCell cell, DocxPageNumber? rowPageNumber, IDocxTextMeasurer? measurer,

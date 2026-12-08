@@ -890,6 +890,75 @@ internal static class DocxTablesLayoutTests
         }
     }
 
+    public static void DocxFittingExplicitAutoFitTableReservesContentBeforeTransferringSlack()
+    {
+        const string leftWord = "LEFTEND";
+        const string wholeWord = "ABCDEFGHIJK";
+        const string rightWord = "RIGHT";
+        const double leftWidth = 39d;
+        const double preferredMiddleWidth = 50d;
+        const double preferredRightWidth = 60d;
+        const double tableWidth = leftWidth + preferredMiddleWidth + preferredRightWidth;
+        const double tolerance = .001d;
+        foreach (int rightIndent in new[] { 0, 10 })
+        {
+            var table = new DocxTable("autofit", [45d, 45d, 59d],
+                [new DocxTableRow([Cell(leftWord, leftWidth), Cell(wholeWord, preferredMiddleWidth, rightIndent),
+                    Cell(rightWord, preferredRightWidth)], null)])
+            {
+                PreferredWidthType = "dxa",
+                PreferredWidthValue = "2980",
+                PreferredWidthPoints = tableWidth
+            };
+
+            var fitted = Layout(table);
+            // Eleven five-point glyphs and two two-point insets occupy the middle track.
+            double middleWidth = 59d + rightIndent;
+            double rightWidth = preferredRightWidth - (middleWidth - preferredMiddleWidth);
+            AssertWidths(fitted, [leftWidth, middleWidth, rightWidth]);
+            CheckWord(fitted.Cells[0], leftWord);
+            CheckWord(fitted.Cells[1], wholeWord, rightIndent);
+            CheckWord(fitted.Cells[2], rightWord);
+
+            var fixedRow = Layout(table with { LayoutValue = "fixed" });
+            AssertWidths(fixedRow, [leftWidth, preferredMiddleWidth, preferredRightWidth]);
+            TestAssert.True(fixedRow.Cells[1].TextLines.Count > 1, "A fixed grid keeps its preferred width and wraps the same word.");
+        }
+
+        static DocxTableCell Cell(string text, double width, int rightIndent = 0)
+        {
+            var indent = DocxParagraphIndent.Empty with
+            {
+                RightPoints = rightIndent,
+                RightValue = (rightIndent * 20).ToString(CultureInfo.InvariantCulture)
+            };
+            return new([DocxTests.CreateDocxLayoutParagraph(text, 10d, 12d, indent: indent)], null, null, null, null, [],
+                DocxTableCellMargins.Empty with { LeftPoints = 2d, RightPoints = 2d },
+                PreferredWidthPoints: width, PreferredWidthValue: (width * 20d).ToString(CultureInfo.InvariantCulture), PreferredWidthType: "dxa");
+        }
+
+        static DocxTableRowLayout Layout(DocxTable table) => new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]), new DocxTests.FamilyWidthTextMeasurer(), default)
+            .Pages.Single().Items.OfType<DocxTableRowLayout>().Single();
+
+        static void AssertWidths(DocxTableRowLayout row, double[] expected)
+        {
+            TestAssert.True(Math.Abs(row.Table.ResolvedTableWidth - tableWidth) < tolerance, "The authored total width stays fixed.");
+            TestAssert.Equal(expected.Length, row.Cells.Count);
+            for (int index = 0; index < expected.Length; index++)
+                TestAssert.True(Math.Abs(row.Cells[index].Width - expected[index]) < tolerance,
+                    $"Track {index + 1} must be {expected[index]}pt wide. Actual width was {row.Cells[index].Width}pt.");
+        }
+
+        static void CheckWord(DocxTableCellLayout cell, string word, double rightIndent = 0d)
+        {
+            var line = cell.TextLines.Single();
+            TestAssert.Equal(word, line.Text.TrimEnd());
+            TestAssert.True(line.X >= cell.X + 2d - tolerance && line.X + line.Width + rightIndent <= cell.X + cell.Width - 2d + tolerance,
+                "The entire word and any right indent fit between the cell insets.");
+        }
+    }
+
     public static void DocxAbsoluteAutoFitTableUsesSavedGridToKeepContentTogether()
     {
         const string token = "ABCDEFGHIJKL";
@@ -901,7 +970,8 @@ internal static class DocxTablesLayoutTests
         };
         foreach (string? mode in new string?[] { null, "autofit" })
         {
-            var regularRow = Layout(table with { LayoutValue = mode }, canvasWidth: 200d)[0];
+            var regularFirst = first with { Cells = [first.Cells[0], Cell("Short", 56d)] };
+            var regularRow = Layout(table with { LayoutValue = mode, Rows = [regularFirst, second] }, canvasWidth: 200d)[0];
             TestAssert.Equal(64d, regularRow.Cells[0].Width);
             TestAssert.Equal(56d, regularRow.Cells[1].Width);
             var rows = Layout(table with { LayoutValue = mode }, canvasWidth: 115d);
