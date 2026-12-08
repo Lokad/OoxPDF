@@ -57,7 +57,8 @@ internal sealed partial class DocxReader
         {
             cancellationToken.ThrowIfCancellationRequested();
             string key = id is "DOCX_UNSUPPORTED_EQUATION" or "DOCX_UNSUPPORTED_SYMBOL" or
-                "DOCX_INLINE_BIDI_APPROXIMATION" or "DOCX_POSITIONAL_TAB_APPROXIMATION" or "DOCX_PHONETIC_GUIDE_APPROXIMATION"
+                "DOCX_INLINE_BIDI_APPROXIMATION" or "DOCX_POSITIONAL_TAB_APPROXIMATION" or "DOCX_PHONETIC_GUIDE_APPROXIMATION" or
+                "DOCX_UNSUPPORTED_VML"
                 ? id + "\0" + diagnosticPartName : id;
             if (!emitted.Add(key))
             {

@@ -200,19 +200,37 @@ internal static class DocxStoryOwnershipTests
         foreach (var mode in Modes)
         foreach (string story in new[] { "header", "footer" })
         foreach (bool selected in new[] { false, true })
+            CheckStory(mode, story, selected, includeBodyVml: false);
+
+        foreach (var mode in Modes)
+        foreach (bool selected in new[] { false, true })
+            CheckStory(mode, "header", selected, includeBodyVml: true);
+
+        static void CheckStory(OoxPdfDocxMarkupMode mode, string story, bool selected, bool includeBodyVml)
+        {
             Mutate("uncached-selected-header", (parts, xml) => {
                 SetDrawingStory(parts, xml, story, selected, external: true, unsupported: true);
+                if (includeBodyVml)
+                {
+                    XNamespace v = "urn:schemas-microsoft-com:vml";
+                    var paragraph = xml.Root!.Element(W+"body")!.Elements(W+"p").First();
+                    var unsupported = new XElement(W+"r", new XElement(W+"pict", new XElement(v+"rect")));
+                    paragraph.Add(unsupported, new XElement(unsupported));
+                }
             }, path => {
                 var actual = Render(path, mode);
                 foreach (string id in new[] { "DOCX_UNSUPPORTED_EXTERNAL_IMAGE", "DOCX_UNSUPPORTED_FLOATING_DRAWING", "DOCX_UNSUPPORTED_VML" })
                 {
                     var warnings = actual.Diagnostics.Where(d => d.Id == id).ToArray();
-                    TestAssert.Equal(selected ? 1 : 0, warnings.Length);
-                    if (selected)
+                    var expectedParts = new List<string>();
+                    if (includeBodyVml && id == "DOCX_UNSUPPORTED_VML") expectedParts.Add("/word/document.xml");
+                    if (selected) expectedParts.Add("/word/unused-header.xml");
+                    TestAssert.True(expectedParts.SequenceEqual(warnings.Select(warning => warning.PartName)),
+                        "Each part with a drawing fallback contributes one warning for " + id + ".");
+                    foreach (var warning in warnings)
                     {
-                        TestAssert.Equal("/word/unused-header.xml", warnings[0].PartName);
-                        TestAssert.Equal("Ignored", warnings[0].Fallback);
-                        TestAssert.Equal(OoxPdfSeverity.Warning, warnings[0].Severity);
+                        TestAssert.Equal("Ignored", warning.Fallback);
+                        TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
                     }
                 }
                 string text = DocxPageFootnoteNumberingTests.DecodeText(actual.Pages.Single());
@@ -220,6 +238,7 @@ internal static class DocxStoryOwnershipTests
                 TestAssert.Equal(selected, text.Contains("Story neighbor", StringComparison.Ordinal));
                 TestAssert.Equal(0, actual.Pages.Sum(page => page.Images.Count));
             });
+        }
     }
 
     public static void DocxStoryOwnershipKeepsDrawingRelationshipIdsLocal()
