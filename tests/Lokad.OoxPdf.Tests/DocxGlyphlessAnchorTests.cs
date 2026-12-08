@@ -2790,6 +2790,20 @@ internal static class DocxGlyphlessAnchorTests
             foreach (string label in new[] { "AfterBoth", "Following" })
                 TestAssert.Equal(FindLabel(withoutFirst, label), FindLabel(hiddenFirst, label));
 
+            TestAssert.Equal(page.Content, Render(Shape(10, effects: "<a:effectLst/>") + secondRectangle).Single().Content);
+            foreach (string effects in new[]
+            {
+                """<a:effectLst><a:glow rad="12700"><a:srgbClr val="0000FF"/></a:glow></a:effectLst>""",
+                """<a:effectLst unknown="0"/>""",
+                "<a:effectLst/><a:effectLst/>"
+            })
+            {
+                var fallback = Render(Shape(10, effects: effects) + secondRectangle);
+                TestAssert.Equal(remainingFill.Value, Regex.Matches(fallback.Single().Content, fillPattern).Single().Value);
+                foreach (string label in new[] { "AfterBoth", "Following" })
+                    TestAssert.Equal(FindLabel(withoutFirst, label), FindLabel(fallback, label));
+            }
+
             var inherited = Render(Shape(10, format: raisedStyle) + Text("Between") + Shape(-30, format: loweredStyle));
             TestAssert.Equal(page.Content, inherited.Single().Content);
             var zero = Render(Shape(10, format: neutral) + Text("Between") + Shape(-30, format: neutral));
@@ -2831,7 +2845,8 @@ internal static class DocxGlyphlessAnchorTests
 
         static string Text(string value) => $"<w:r><w:t>{value}</w:t></w:r>";
 
-        static string Shape(int halfPoints, string rotation = "0", string? format = null, string? hidden = null)
+        static string Shape(int halfPoints, string rotation = "0", string? format = null, string? hidden = null,
+            string effects = "")
         {
             format ??= $"""<w:position w:val="{halfPoints}"/>""";
             string hiddenAttribute = hidden is null ? "" : $" hidden=\"{hidden}\"";
@@ -2844,7 +2859,7 @@ internal static class DocxGlyphlessAnchorTests
                         <wps:wsp><wps:cNvSpPr/><wps:spPr>
                           <a:xfrm rot="{rotation}"><a:off x="0" y="0"/><a:ext cx="304800" cy="304800"/></a:xfrm>
                           <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
-                          <a:solidFill><a:srgbClr val="12BFD8"/></a:solidFill><a:ln><a:noFill/></a:ln>
+                          <a:solidFill><a:srgbClr val="12BFD8"/></a:solidFill><a:ln><a:noFill/></a:ln>{effects}
                         </wps:spPr><wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp>
                       </a:graphicData></a:graphic></wp:inline>
                   </w:drawing></w:r>

@@ -878,7 +878,7 @@ internal sealed partial class DocxReader
             ReadDrawingBackingColor(color, themeColors) is not { Alpha: 1d, Color: var opaqueFill } ||
             !HasNoLine(shape.Element(a + "ln")) ||
             shape.Elements().Any(element => element.Name != a + "xfrm" && element.Name != a + "prstGeom" &&
-                element.Name != a + "solidFill" && element.Name != a + "ln") ||
+                element.Name != a + "solidFill" && element.Name != a + "ln" && !IsEmptyEffectList(element)) ||
             owner.Element(wps + "style") is not null ||
             owner.Element(wps + "bodyPr") is { HasElements: true } bodyProperties &&
                 !(allowsPlainBodyProperties && bodyProperties.Elements().Take(2).ToArray() is [var fit] && fit.Name == a + "noAutofit" &&
@@ -895,6 +895,11 @@ internal sealed partial class DocxReader
 
         bool HasNoLine(XElement? line) => allowsImplicitNoLine && line is null ||
             line?.Elements().ToArray() is [var fill] && fill.Name == a + "noFill";
+
+        bool IsEmptyEffectList(XElement element) => element.Name == a + "effectLst" &&
+            !element.HasElements && OoxXml.TrimXmlToken(element.Value) == "" &&
+            element.Attributes().All(attribute => attribute.IsNamespaceDeclaration) &&
+            !element.ElementsAfterSelf(a + "effectLst").Any();
 
         bool IsValidOpacityTransform(XElement transform) =>
             transform.Name.Namespace == a && !transform.HasElements && string.IsNullOrWhiteSpace(transform.Value) &&
