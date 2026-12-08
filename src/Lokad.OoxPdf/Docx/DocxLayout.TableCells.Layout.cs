@@ -48,11 +48,7 @@ internal sealed partial class DocxLayoutEngine
             ? image.WidthPoints * context.ParagraphSpacingScale <= parentWidth
             : cell is { UsesFixedRowLayout: true, HasHorizontalTextDirection: true, HasVerticalMerge: false,
                 Revisions.Count: 0 } && paragraph.InlineContent is [DocxInlinePicture] &&
-                DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) && IsOrdinaryCellClipPicture(image));
-
-    private static bool IsOrdinaryCellClipPicture(DocxInlineImage image) =>
-        image is { ContentType: "image/png" or "image/jpeg", Opacity: > 0d, Revisions.Count: 0 } &&
-        IsUntransformedEmbeddedPicture(image);
+                DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) && IsPlainPngOrJpegPicture(image));
 
     private static bool IsStandaloneAuthoredCellPicture(DocxParagraph paragraph, DocxInlineImage image) =>
         image.SourceRunIndex >= 0 && paragraph is { Images.Count: 1, InlineTextBoxes.Count: 0,

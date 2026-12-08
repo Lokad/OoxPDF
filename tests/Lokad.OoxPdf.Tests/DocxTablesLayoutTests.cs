@@ -2031,12 +2031,8 @@ internal static class DocxTablesLayoutTests
     {
         const double pictureWidth = 160d;
         const double pictureHeight = 48d;
-        var image = new DocxInlineImage(pictureWidth, pictureHeight, "image/png",
-            TestFixtures.CreateTinyStoredRgbPng(), "plot.png") { SourceRunIndex = 0 };
-        var picture = new DocxParagraph([], [image], null, DocxTextAlignment.Left, null,
-            0d, 0d, 1d, null, DocxParagraphSpacing.Empty with { AfterValue = "0", LineValue = "240", LineRuleValue = "auto" },
-            DocxParagraphKeepRules.Empty, null)
-        { InlineContent = [new DocxInlinePicture(image)] };
+        byte[] png = TestFixtures.CreateTinyStoredRgbPng();
+        byte[] jpeg = TestFixtures.CreateGrayscaleBaselineJpeg();
         var neighbor = DocxTests.CreateDocxLayoutParagraph("NEIGHBOR", 10d, 12d);
         var successor = DocxTests.CreateDocxLayoutParagraph("NEXT ROW", 10d, 12d);
 
@@ -2046,8 +2042,8 @@ internal static class DocxTablesLayoutTests
                 ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
                 : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
             var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
-            PdfPage fitting = Render(180d);
-            PdfPage clipped = Render(80d);
+            PdfPage fitting = Render(180d, "image/png", png);
+            PdfPage clipped = Render(80d, "image/png", png);
             var fittingPaint = ReadPicture(fitting);
             var clippedPaint = ReadPicture(clipped);
 
@@ -2064,8 +2060,20 @@ internal static class DocxTablesLayoutTests
                 "The next row keeps the same painted origins in both tracks.");
             PortableRenderingTests.ReadPaintedSourceLabel(clipped, "NEIGHBOR");
 
-            PdfPage Render(double firstTrack)
+            PdfPage clippedJpeg = Render(80d, "image/jpeg", jpeg);
+            TestAssert.Equal(clippedPaint.Transform, ReadPicture(clippedJpeg).Transform);
+            TestAssert.Equal(clipped.Content, Render(80d, "IMAGE/PNG", png).Content);
+            TestAssert.Equal(clippedJpeg.Content, Render(80d, "IMAGE/JPEG", jpeg).Content);
+            TestAssert.Equal(clippedJpeg.Content, Render(80d, "image/jpg", jpeg).Content);
+
+            PdfPage Render(double firstTrack, string mediaType, byte[] bytes)
             {
+                var image = new DocxInlineImage(pictureWidth, pictureHeight, mediaType, bytes, "plot")
+                    { SourceRunIndex = 0 };
+                var picture = new DocxParagraph([], [image], null, DocxTextAlignment.Left, null, 0d, 0d, 1d, null,
+                    DocxParagraphSpacing.Empty with { AfterValue = "0", LineValue = "240", LineRuleValue = "auto" },
+                    DocxParagraphKeepRules.Empty, null)
+                { InlineContent = [new DocxInlinePicture(image)] };
                 var table = new DocxTable("fixed", [firstTrack, 100d],
                     [new DocxTableRow([Cell(picture), Cell(neighbor)], null),
                      new DocxTableRow([Cell(successor), Cell(neighbor with { Runs = [] })], null)]);

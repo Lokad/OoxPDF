@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Lokad.OoxPdf.Imaging;
 
 namespace Lokad.OoxPdf.Docx;
 
@@ -218,7 +219,7 @@ internal sealed partial class DocxLayoutEngine
         // line advance. Leave the actual cell width in placement and paint.
         if (context.TextMeasurer is not null && DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) &&
             atoms.Fragments is [{ Source: DocxInlinePicture { Image: var picture }, Advance: var pictureWidth }] &&
-            IsOrdinaryCellClipPicture(picture) && KeepsAuthoredCellPictureExtent(cell, paragraph, picture, context))
+            IsPlainPngOrJpegPicture(picture) && KeepsAuthoredCellPictureExtent(cell, paragraph, picture, context))
             firstWidth = Math.Max(firstWidth, pictureWidth);
 
         // A fixed cell retains its authored clip while the sole picture chooses
@@ -880,9 +881,15 @@ internal sealed partial class DocxLayoutEngine
         picture is { Bytes.Length: > 0, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false,
             IsCroppedOut: false, Crop.IsEmpty: true, Fill.IsEmpty: true };
 
+    private static bool IsPngOrJpegPicture(DocxInlineImage picture) =>
+        OoxImageDecoder.IsPngContentType(picture.ContentType) || OoxImageDecoder.IsJpegContentType(picture.ContentType);
+
+    private static bool IsPlainPngOrJpegPicture(DocxInlineImage picture) =>
+        picture is { Opacity: > 0d, Revisions.Count: 0 } && IsUntransformedEmbeddedPicture(picture) &&
+        IsPngOrJpegPicture(picture);
+
     private static bool SupportsAuthoredRasterPictureExtent(DocxInlineImage picture) =>
-        picture is { ContentType: "image/png" or "image/jpeg", Opacity: > 0d, InlineBaselineOffsetPoints: 0d, Revisions.Count: 0 } &&
-        IsUntransformedEmbeddedPicture(picture);
+        picture.InlineBaselineOffsetPoints == 0d && IsPlainPngOrJpegPicture(picture);
 
     internal static bool TryRebindInlineCounters(DocxMeasuredInlineAtoms atoms, DocxPageNumber? pageNumber, int? pageCount,
         CancellationToken token, [NotNullWhen(true)] out DocxMeasuredInlineAtoms? rebound, int firstUnplacedFragment = 0)

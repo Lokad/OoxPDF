@@ -5897,6 +5897,7 @@ internal static class DocxGlyphlessAnchorTests
         foreach (bool header in new[] { true, false })
         {
             PdfPage plain = Paint(wrap: false), wrapped = Paint(wrap: true);
+            TestAssert.Equal(wrapped.Content, Paint(wrap: true, imageMediaType: "IMAGE/PNG").Content);
             double[] plainImage = PaintedFrame(plain), wrappedImage = PaintedFrame(wrapped);
             TestAssert.True(plainImage.Take(3).SequenceEqual(wrappedImage.Take(3)), "The picture extent and horizontal position are unchanged.");
             TestAssert.Equal(header ? 0d : reserve, Math.Round(wrappedImage[3] - plainImage[3], 3));
@@ -5918,7 +5919,7 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(header ? -reserve : 0d, Math.Round(bodyShift, 3));
             TestAssert.Equal(Paint(wrap: false, pageRelative: true).Content, Paint(wrap: true, pageRelative: true).Content);
 
-            PdfPage Paint(bool wrap, bool pageRelative = false)
+            PdfPage Paint(bool wrap, bool pageRelative = false, string imageMediaType = "image/png")
             {
                 var parts = new Dictionary<string, byte[]>(donor);
                 XElement document = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]));
@@ -5950,6 +5951,8 @@ internal static class DocxGlyphlessAnchorTests
                     new XElement(package + "Relationship", new XAttribute("Id", "rIdStory"),
                         new XAttribute("Type", r.NamespaceName + "/" + kind), new XAttribute("Target", kind + ".xml"))));
                 XElement types = XElement.Parse(System.Text.Encoding.UTF8.GetString(parts["[Content_Types].xml"]));
+                types.Elements(types.Name.Namespace + "Default").Single(type => (string?)type.Attribute("Extension") == "png")
+                    .SetAttributeValue("ContentType", imageMediaType);
                 types.Add(new XElement(types.Name.Namespace + "Override", new XAttribute("PartName", "/word/" + kind + ".xml"),
                     new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.wordprocessingml." + kind + "+xml")));
                 Write("[Content_Types].xml", types);

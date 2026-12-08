@@ -126,9 +126,9 @@ internal sealed partial class DocxLayoutEngine
         if (selected.Drawings is not [{
                 ParagraphOwner: { } owner,
                 EffectiveHorizontalRelativeFromValue: "margin", EffectiveVerticalRelativeFromValue: "paragraph",
-                IsLegacyParagraphFrame: false, Image.ContentType: "image/png" or "image/jpeg"
+                IsLegacyParagraphFrame: false, Image: { } image
             } drawing] || drawing.WrapKind != DocxFloatingWrapKind.TopAndBottom && drawing.SquareWrapSide != "bothsides" ||
-            !IsPlainParagraphWrapPicture(drawing) ||
+            !IsPngOrJpegPicture(image) || !IsPlainParagraphWrapPicture(drawing) ||
             story.BodyElements.FirstOrDefault() is not DocxParagraphElement { Paragraph: { } opening } ||
             !opening.DrawingOwners.Contains(owner))
             return null;
