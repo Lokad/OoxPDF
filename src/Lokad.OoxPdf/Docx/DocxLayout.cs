@@ -3824,7 +3824,7 @@ internal sealed partial class DocxLayoutEngine
                     }
                     double admissionAfter = lineIndex == lines.Length - 1 || reserveTail ? spacingProfile.ParagraphAfterSpacing : 0d;
 
-                    DocxParagraphBottomBorder? ResolveBodyParagraphBottomBorder()
+                    DocxParagraphBorder? ResolveBodyParagraphBottomBorder()
                     {
                         // Adjoining declarations can form a shared border, including
                         // declarations supplied by paragraph styles. This path owns
@@ -3844,7 +3844,7 @@ internal sealed partial class DocxLayoutEngine
                         return border;
                     }
 
-                    DocxParagraphBottomBorder? ResolveBodyParagraphBoxBorder()
+                    DocxParagraphBorder? ResolveBodyParagraphBoxBorder()
                     {
                         if (paragraph.IsolatedBoxBorder is not { } border ||
                             lineProfile.Source != DocxLineHeightSource.ExactLineSpacing ||

@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
@@ -524,6 +525,72 @@ internal static partial class DocxInlineCompositionTests
             var outline = outlines[0].Bounds;
             TestAssert.True(Math.Abs(outline[1] + outline[3] - (top - offset * scale)) < .003d,
                 "A paragraph-relative floating frame retains the authored offset from its printed paragraph background.");
+        }
+    }
+
+    public static void DocxFloatingTextBoxKeepsOpeningParagraphRuleAndChildClip()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
+            PdfPage before = Render(hasRule: false);
+            PdfPage ruled = Render(hasRule: true);
+            const string rule = "70.56 647 182.88 0.96 re f";
+            const string clip = "72 558 180 90 re W n";
+            int ruleIndex = ruled.Content.IndexOf(rule, StringComparison.Ordinal);
+            TestAssert.True(ruleIndex >= 0 && ruleIndex < ruled.Content.IndexOf(clip, StringComparison.Ordinal),
+                "The rule extends past both sides of the text while its children keep the original viewport.");
+            TestAssert.Equal(1, ruled.Content.AsSpan().Count(rule));
+            TestAssert.Equal(ruled.Content, Render(hasRule: true, explicitNoAutofit: false).Content);
+            TestAssert.Equal(Render(hasRule: false, topInset: 38100).Content, Render(hasRule: true, topInset: 38100).Content);
+
+            var control = DocxCommentsTests.ReadEmbeddedGlyphTextShows(before);
+            var actual = DocxCommentsTests.ReadEmbeddedGlyphTextShows(ruled);
+            TestAssert.Equal(control.Single(s => s.Text == "BODY").Y, actual.Single(s => s.Text == "BODY").Y);
+            foreach (string text in new[] { "OPEN", "AFTER" })
+            {
+                var previous = control.Single(s => s.Text == text);
+                var selected = actual.Single(s => s.Text == text);
+                TestAssert.Equal(previous.X, selected.X);
+                TestAssert.True(Math.Abs(previous.Y - selected.Y - 12d) <= .001d,
+                    "The complete textbox story moves below the nominal one-point rule and its eleven-point gap.");
+            }
+
+            PdfPage Render(bool hasRule, bool explicitNoAutofit = true, int topInset = 0)
+            {
+                string border = hasRule ? """<w:pBdr><w:top w:val="single" w:sz="8" w:space="11" w:color="FF0000"/></w:pBdr>""" : "";
+                using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = $$"""
+                        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                          xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                          xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                          <w:body>
+                            <w:p><w:r><w:t>BODY</w:t><w:drawing><wp:anchor>
+                              <wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH>
+                              <wp:positionV relativeFrom="page"><wp:posOffset>1828800</wp:posOffset></wp:positionV>
+                              <wp:extent cx="2286000" cy="1143000"/><wp:wrapNone/>
+                              <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+                                <wps:wsp><wps:spPr><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>
+                                <wps:txbx><w:txbxContent>
+                                  <w:p><w:pPr>{{border}}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>OPEN</w:t></w:r></w:p>
+                                  <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>AFTER</w:t></w:r></w:p>
+                                </w:txbxContent></wps:txbx>
+                                <wps:bodyPr lIns="0" tIns="{{topInset.ToString(CultureInfo.InvariantCulture)}}" rIns="0" bIns="0">{{(explicitNoAutofit ? "<a:noAutofit/>" : "")}}</wps:bodyPr></wps:wsp>
+                              </a:graphicData></a:graphic>
+                            </wp:anchor></w:drawing></w:r></w:p>
+                            <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>
+                          </w:body>
+                        </w:document>
+                        """
+                });
+                using var package = OoxPackage.Open(input, default);
+                var source = new DocxReader().Read(package, null, default, markupMode: mode);
+                return renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+            }
         }
     }
 

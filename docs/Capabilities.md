@@ -134,6 +134,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   A stock VML textbox with one plain paragraph can use a solid backing and
   top-and-bottom wrap. If the measured frame cannot fit or keep its page owner,
   the textbox text stays in body flow.
+  Fixed, unpainted floating textboxes with zero insets can paint an isolated
+  opening paragraph rule and reserve its spacing inside the box.
   Anchored VML shapes inside text boxes and footnotes can be omitted.
   Plain DrawingML inline picture frames use whole-twip heights for line fit and
   paint. Pictures with missing media keep their layout space.

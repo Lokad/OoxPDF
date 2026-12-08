@@ -37,8 +37,8 @@ internal sealed partial class DocxRenderer
                         RenderBoxGroupMember(member, text, border);
                     else
                     {
-                        RenderBorder(text.ParagraphTopBorderFrame, text, border);
-                        RenderBorder(text.ParagraphBottomBorderFrame, text, border);
+                        RenderParagraphBorder(graphics, markupContext, text.ParagraphTopBorderFrame, text, border);
+                        RenderParagraphBorder(graphics, markupContext, text.ParagraphBottomBorderFrame, text, border);
                     }
                 }
                 if (text.ParagraphBoxBorderFrame is { } box && source.IsolatedBoxBorder is { } boxBorder)
@@ -61,7 +61,7 @@ internal sealed partial class DocxRenderer
                 frame.Width, frame.Height);
         }
 
-        void RenderIsolatedBoxBorder(DocxParagraphPaintFrame inner, DocxTextLineLayout text, DocxParagraphBottomBorder border)
+        void RenderIsolatedBoxBorder(DocxParagraphPaintFrame inner, DocxTextLineLayout text, DocxParagraphBorder border)
         {
             var outline = BoxOpening(inner, text);
             double stripe = SetBoxPaint(border);
@@ -85,7 +85,7 @@ internal sealed partial class DocxRenderer
             graphics.FillCurrentPathEvenOdd();
         }
 
-        void RenderBoxGroupMember(DocxParagraphPaintFrame member, DocxTextLineLayout text, DocxParagraphBottomBorder border)
+        void RenderBoxGroupMember(DocxParagraphPaintFrame member, DocxTextLineLayout text, DocxParagraphBorder border)
         {
             var opening = BoxOpening(member, text);
             double top = opening.Y + opening.Height;
@@ -118,7 +118,7 @@ internal sealed partial class DocxRenderer
             text.BaselineY + frame.BaselineInset - frame.Height - ResolveTextEmissionBaselineOffset(markupContext),
             frame.Width, frame.Height);
 
-        double SetBoxPaint(DocxParagraphBottomBorder border)
+        double SetBoxPaint(DocxParagraphBorder border)
         {
             var color = ReadColor(border.Edge.Color);
             graphics.SetFillRgb(color.Red, color.Green, color.Blue);
@@ -135,21 +135,22 @@ internal sealed partial class DocxRenderer
             graphics.LineTo(left, top);
             graphics.ClosePath();
         }
+    }
 
-        void RenderBorder(DocxParagraphPaintFrame? frame, DocxTextLineLayout text, DocxParagraphBottomBorder border)
-        {
-            if (frame is not { } edge) return;
-            var color = ReadColor(border.Edge.Color);
-            graphics.SetFillRgb(color.Red, color.Green, color.Blue);
-            double x = text.X + edge.OffsetX + ResolveTextEmissionXOffset(markupContext);
-            double y = text.BaselineY + edge.BaselineInset - edge.Height - ResolveTextEmissionBaselineOffset(markupContext);
-            if (DocxTableBorderGeometry.ResolveParagraphCompoundBands(border.Edge) is { } bands)
-                RenderCompoundTableBorderStrip(graphics, x, y, edge.Width, edge.Height,
-                    DocxTableBorderOrientation.Horizontal, bands.Center is double center
-                        ? [bands.Bottom, center, bands.Top] : [bands.Bottom, bands.Top], bands.Gap);
-            else
-                RenderTableBorderStrip(graphics, border.Edge, x, y, edge.Width, edge.Height,
-                    DocxTableBorderOrientation.Horizontal);
-        }
+    private static void RenderParagraphBorder(PdfGraphicsBuilder graphics, DocxMarkupContext markupContext,
+        DocxParagraphPaintFrame? frame, DocxTextLineLayout text, DocxParagraphBorder border)
+    {
+        if (frame is not { } edge) return;
+        var color = ReadColor(border.Edge.Color);
+        graphics.SetFillRgb(color.Red, color.Green, color.Blue);
+        double x = text.X + edge.OffsetX + ResolveTextEmissionXOffset(markupContext);
+        double y = text.BaselineY + edge.BaselineInset - edge.Height - ResolveTextEmissionBaselineOffset(markupContext);
+        if (DocxTableBorderGeometry.ResolveParagraphCompoundBands(border.Edge) is { } bands)
+            RenderCompoundTableBorderStrip(graphics, x, y, edge.Width, edge.Height,
+                DocxTableBorderOrientation.Horizontal, bands.Center is double center
+                    ? [bands.Bottom, center, bands.Top] : [bands.Bottom, bands.Top], bands.Gap);
+        else
+            RenderTableBorderStrip(graphics, border.Edge, x, y, edge.Width, edge.Height,
+                DocxTableBorderOrientation.Horizontal);
     }
 }

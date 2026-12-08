@@ -2526,11 +2526,12 @@ internal sealed partial class DocxLayoutEngine
         int? pageCount,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
-        bool hasFixedTextBoxFlowClip = false)
+        bool hasFixedTextBoxFlowClip = false,
+        DocxParagraphBorder? openingTopBorder = null)
     {
         var layout = CreateRelatedStoryLayout(story, -1, width, textMeasurer, defaultTabStopPoints,
             paragraphSpacingScale, pageNumber, pageCount, cancellationToken, mathEquations: mathEquations,
-            hasFixedTextBoxFlowClip: hasFixedTextBoxFlowClip);
+            hasFixedTextBoxFlowClip: hasFixedTextBoxFlowClip, openingTopBorder: openingTopBorder);
         return textMeasurer is null && layout is { InlineImages.Count: 0, TableRows.Count: 0 } ? null : layout;
     }
 
@@ -2547,7 +2548,8 @@ internal sealed partial class DocxLayoutEngine
         IDocxTextMeasurer? unscaledTextMeasurer = null,
         DocxTextRun? customNoteMarker = null,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
-        bool hasFixedTextBoxFlowClip = false)
+        bool hasFixedTextBoxFlowClip = false,
+        DocxParagraphBorder? openingTopBorder = null)
     {
         double sourceStoryScale = paragraphSpacingScale;
         // RV06 anchor probe (edge-footanchor-5, Word 16.0): footnote and endnote
@@ -2564,7 +2566,11 @@ internal sealed partial class DocxLayoutEngine
         var textLines = new List<DocxTextLineLayout>();
         var inlineImages = new List<DocxInlineImageLayout>();
         var tableRows = new List<DocxTableRowLayout>();
-        double cursorY = 0d;
+        // The paragraph rule owns space inside the box. Its complete story,
+        // including inline objects, starts below that band.
+        double openingInset = openingTopBorder is null ? 0d :
+            openingTopBorder.SpacePoints + DocxTableBorderGeometry.ResolveParagraphNominalWidth(openingTopBorder.Edge);
+        double cursorY = 0d - openingInset;
         double pendingSpacingAfter = 0d;
         DocxParagraph? previousParagraph = null;
         double? firstRelatedLineBaselineOffset = null;
@@ -2767,6 +2773,11 @@ internal sealed partial class DocxLayoutEngine
             previousParagraph = paragraph;
             paragraphIndex++;
         }
+
+        if (openingTopBorder is not null && textLines.Count != 0 &&
+            textLines[0] is { SourceBlockIndex: 0, SourceParagraph: { } source } first)
+            textLines[0] = first with { ParagraphTopBorderFrame = CreateParagraphTopBorderFrame(source,
+                openingTopBorder, 0d, bodyWidth, first.X, -openingInset - first.BaselineY) };
 
         cursorY -= pendingSpacingAfter;
         IReadOnlyList<DocxFloatingDrawingLayout> floatingDrawings = CreateRelatedStoryFloatingDrawingLayouts(

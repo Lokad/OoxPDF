@@ -447,6 +447,11 @@ internal sealed partial class DocxRenderer
             graphics.SetLineWidth(uniformMap ? map.ScaleExtent(strokeWidth) : strokeWidth);
             graphics.StrokeRectangle(frame.X, frame.Y, frame.Width, frame.Height);
         }
+        // The paragraph rule extends past the child text viewport. The ancestor
+        // clip still owns the box and its rule.
+        if (textBoxLayout.TextLines.Count != 0 && textBoxLayout.TextLines[0] is
+            { ParagraphTopBorderFrame: { } rule, SourceParagraph.TextBoxTopBorder: { } border } first)
+            RenderParagraphBorder(graphics, markupContext, rule, paintFrame.PlaceLine(first), border);
         graphics.ClipRectangle(clip.X, clip.Y, clip.Width, clip.Height);
         var items = PlaceFloatingTextBoxItems(textBoxLayout, paintFrame, drawing.AnchorPageIndex);
         RenderLayoutItems(items, graphics, pageImages, fontResources, markupContext, diagnosticSink,

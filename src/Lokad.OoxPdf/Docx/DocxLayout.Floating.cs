@@ -1599,16 +1599,28 @@ internal sealed partial class DocxLayoutEngine
                 contentSpacingScale = 1d;
             }
 
-            var (insetLeft, _, insetRight, _) = ResolveTextBoxContentInsets(drawing);
-            var story = new DocxRelatedStory(
+            var insets = ResolveTextBoxContentInsets(drawing);
+            var openingTopBorder = drawing.TextBoxBodyElements[0] is DocxParagraphElement
+                { Revisions.Count: 0, Paragraph: { TextBoxTopBorder: { Edge.Value: "single" } border,
+                    SpacingBeforePoints: 0d, PropertyRevision: null } opening } &&
+                paragraphSpacingScale == 1d && contentMeasurer is not null &&
+                story is null && bodyCellAnchor is null && insets == (0d, 0d, 0d, 0d) &&
+                drawing is { HasEffectFreeTextBoxFrame: true, Revisions.Count: 0, Image: null,
+                    TextBoxBackingFill: null, TextBoxGradientBacking: null } &&
+                !(drawing.TextBoxBodyElements.Count > 1 &&
+                    drawing.TextBoxBodyElements[1] is DocxParagraphElement { Paragraph.HasParagraphBorders: true }) &&
+                opening.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text)) &&
+                extentHeight > border.SpacePoints + DocxTableBorderGeometry.ResolveParagraphNominalWidth(border.Edge)
+                ? border : null;
+            var boxStory = new DocxRelatedStory(
                 DocxRelatedStoryKind.TextBox,
                 "floating-drawing",
                 drawing.ImageRelationshipId,
                 drawing.TextBoxBodyElements,
                 null);
             return CreateTextBoxStoryLayout(
-                story,
-                Math.Max(1d, width - insetLeft - insetRight),
+                boxStory,
+                Math.Max(1d, width - insets.Left - insets.Right),
                 contentMeasurer,
                 defaultTabStopPoints,
                 contentSpacingScale,
@@ -1617,7 +1629,8 @@ internal sealed partial class DocxLayoutEngine
                 cancellationToken: cancellationToken,
                 mathEquations: mathEquations,
                 hasFixedTextBoxFlowClip: paragraphSpacingScale == 1d && extentHeight is > 0d &&
-                    drawing is { HasFixedTextBoxFlowClip: true, Revisions.Count: 0 });
+                    drawing is { HasFixedTextBoxFlowClip: true, Revisions.Count: 0 },
+                openingTopBorder: openingTopBorder);
         }
 
         DocxWrapExclusionFrame? CreateWrapExclusionFrame()

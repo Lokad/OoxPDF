@@ -2475,6 +2475,7 @@
     "DocxPresetBoxOutlinesMatchNumericPaintInFinalAndReview",
     "=DocxFloatingBoxFollowsPrintedBodyCellOwner",
     "DocxFloatingBoxParagraphTopMatchesItsPrintedParagraphBackground",
+    "=DocxFloatingTextBoxKeepsOpeningParagraphRuleAndChildClip",
     "DocxFloatingBoxReviewOutlinesShareThePrintedFrameWithTheirChildren",
     "DocxFloatingBoxOutlines",
     "DocxFloatingNestedTableLabelsStayWithinTheirPaintedClips",

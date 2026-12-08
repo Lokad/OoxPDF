@@ -72,7 +72,7 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static DocxParagraphPaintFrame CreateParagraphTopBorderFrame(DocxParagraph paragraph,
-        DocxParagraphBottomBorder border, double frameX, double frameWidth, double lineX, double lineTopFromBaseline)
+        DocxParagraphBorder border, double frameX, double frameWidth, double lineX, double lineTopFromBaseline)
     {
         double height = DocxTableBorderGeometry.ResolveParagraphVisibleWidth(border.Edge);
         return CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX,
@@ -80,12 +80,12 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static DocxParagraphPaintFrame CreateParagraphBottomBorderFrame(DocxParagraph paragraph,
-        DocxParagraphBottomBorder border, double frameX, double frameWidth, double lineX, double lineBottomFromBaseline) =>
+        DocxParagraphBorder border, double frameX, double frameWidth, double lineX, double lineBottomFromBaseline) =>
         CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX,
             lineBottomFromBaseline - border.SpacePoints, DocxTableBorderGeometry.ResolveParagraphVisibleWidth(border.Edge), 1d);
 
     private static DocxParagraphPaintFrame CreateParagraphBoxBorderFrame(DocxParagraph paragraph,
-        DocxParagraphBottomBorder border, double frameX, double frameWidth, double lineX,
+        DocxParagraphBorder border, double frameX, double frameWidth, double lineX,
         double baselineInset, double lineHeight)
     {
         double space = border.SpacePoints;

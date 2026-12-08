@@ -477,10 +477,13 @@ internal sealed partial class DocxReader
         {
             Shading = resolvedParagraph.Shading,
             HasParagraphBorders = resolvedParagraph.BorderDeclarations != 0,
+            TextBoxTopBorder = !isContinuationFragment && !continuesAfterBreak && resolvedParagraph.BorderDeclarations == 1 &&
+                paragraph.Parent?.Name == WordprocessingNamespace + "txbxContent"
+                ? ReadIsolatedParagraphEdge(paragraphProperties, "top", styles.RunThemeColors) : null,
             BottomBorder = !isContinuationFragment && !continuesAfterBreak && resolvedParagraph.BorderDeclarations == 1 &&
                 (paragraph.Parent?.Name == WordprocessingNamespace + "body" ||
                  paragraph.Parent?.Name == WordprocessingNamespace + "hdr" && HasOnlyParagraphText(paragraph, cancellationToken, allowTabs: false))
-                ? ReadIsolatedParagraphBottomBorder(paragraphProperties, styles.RunThemeColors) : null,
+                ? ReadIsolatedParagraphEdge(paragraphProperties, "bottom", styles.RunThemeColors) : null,
             UniformHorizontalBorders = !isContinuationFragment && !continuesAfterBreak &&
                 resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
                 ? ReadUniformHorizontalParagraphBorders(paragraphProperties, styles.RunThemeColors) : null,
@@ -2741,18 +2744,18 @@ internal sealed partial class DocxReader
         return values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
     }
 
-    private static DocxParagraphBottomBorder? ReadIsolatedParagraphBottomBorder(XElement? properties,
+    private static DocxParagraphBorder? ReadIsolatedParagraphEdge(XElement? properties, string side,
         IReadOnlyDictionary<string, string>? themeColors)
     {
         XNamespace w = WordprocessingNamespace;
         if (properties?.Element(w + "framePr") is not null ||
             properties?.Element(w + "pBdr") is not { } borders ||
-            borders.Element(w + "bottom") is not { } bottom || borders.Elements().Any(child => child != bottom))
+            borders.Element(w + side) is not { } edge || borders.Elements().Any(child => child != edge))
             return null;
-        return ReadParagraphBorder(bottom, themeColors);
+        return ReadParagraphBorder(edge, themeColors);
     }
 
-    private static DocxParagraphBottomBorder? ReadUniformHorizontalParagraphBorders(XElement? properties,
+    private static DocxParagraphBorder? ReadUniformHorizontalParagraphBorders(XElement? properties,
         IReadOnlyDictionary<string, string>? themeColors)
     {
         XNamespace w = WordprocessingNamespace;
@@ -2769,7 +2772,7 @@ internal sealed partial class DocxReader
         return border;
     }
 
-    private static DocxParagraphBottomBorder? ReadDoubleParagraphBox(XElement? properties,
+    private static DocxParagraphBorder? ReadDoubleParagraphBox(XElement? properties,
         IReadOnlyDictionary<string, string>? themeColors, bool enclosesGroup = false)
     {
         XNamespace w = WordprocessingNamespace;
@@ -2794,22 +2797,22 @@ internal sealed partial class DocxReader
         left.Attributes().Count() == right.Attributes().Count() &&
         left.Attributes().All(attribute => attribute.Name == except || (string?)right.Attribute(attribute.Name) == attribute.Value);
 
-    private static DocxParagraphBottomBorder? ReadParagraphBorder(XElement bottom,
+    private static DocxParagraphBorder? ReadParagraphBorder(XElement element,
         IReadOnlyDictionary<string, string>? themeColors, bool grouped = false)
     {
         XNamespace w = WordprocessingNamespace;
-        if (bottom.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
+        if (element.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                 (attribute.Name.Namespace != w || attribute.Name.LocalName is not ("val" or "color" or "sz" or "space" or "themeColor"))))
             return null;
 
-        var edge = ReadBorderElement(bottom, themeColors);
+        var edge = ReadBorderElement(element, themeColors);
         bool supported = grouped
             ? edge.Value is "double" or "triple" || DocxTableBorderGeometry.ResolveParagraphCompoundBands(edge) is not null
             : edge.Value is "single" or "thick" or "double";
         if (!supported || edge.Color is not (null or "auto") && !RgbColor.TryParse(edge.Color, out _) ||
             !int.TryParse(edge.SizeValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int eighths) || eighths is < 2 or > 96)
             return null;
-        string? rawSpace = (string?)bottom.Attribute(w + "space");
+        string? rawSpace = (string?)element.Attribute(w + "space");
         int space = 0;
         if (rawSpace is not null &&
             (!int.TryParse(rawSpace, NumberStyles.Integer, CultureInfo.InvariantCulture, out space) || space is < 0 or > 31))

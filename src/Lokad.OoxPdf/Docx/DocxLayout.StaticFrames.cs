@@ -30,7 +30,7 @@ internal sealed partial class DocxLayoutEngine
         if (selected is not { Drawings.Count: > 0 }) return true;
         if (selected.Drawings.Any(drawing => drawing is not
             {
-                HasEffectFreeTextBoxFrame: true, Image: null, NeedsSourcePosition: false, Revisions.Count: 0,
+                HasEffectFreeTextBoxFrame: true, HasFixedTextBoxFlowClip: true, Image: null, NeedsSourcePosition: false, Revisions.Count: 0,
                 EffectiveHorizontalRelativeFromValue: "margin", EffectiveVerticalRelativeFromValue: "page"
             }))
             return false;

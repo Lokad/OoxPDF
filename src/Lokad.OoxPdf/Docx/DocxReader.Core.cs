@@ -647,8 +647,8 @@ internal sealed partial class DocxReader
             markupMode,
             cancellationToken);
 
-        bool hasFixedTextBoxFlowClip = wrapKind == DocxFloatingWrapKind.None &&
-            HasFixedTextBoxFlowClip(textBoxContent, textBoxBodyProperties);
+        bool hasFixedTextBox = wrapKind == DocxFloatingWrapKind.None &&
+            HasFixedTextBoxFlowClip(textBoxContent, textBoxBodyProperties, allowImplicitNoAutofit: true);
         return new DocxFloatingDrawing(
             ReadWrapDistance("distT", overridesVerticalDistance),
             ReadWrapDistance("distB", overridesVerticalDistance),
@@ -693,9 +693,8 @@ internal sealed partial class DocxReader
             Revisions = RevisionList(revision),
             TextBoxBodyElements = headerFill is null ? textBoxBodyElements : [],
             UsesTextBoxShapeAutoFit = UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: false),
-            HasFixedTextBoxFlowClip = hasFixedTextBoxFlowClip,
-            HasEffectFreeTextBoxFrame = hasFixedTextBoxFlowClip &&
-                anchor.Document?.Root?.Name == WordprocessingNamespace + "hdr" &&
+            HasFixedTextBoxFlowClip = hasFixedTextBox && textBoxBodyProperties?.Element(DrawingNamespace + "noAutofit") is not null,
+            HasEffectFreeTextBoxFrame = hasFixedTextBox &&
                 HasEffectFreeTextBoxFrame(anchor, textBoxContent),
             IsPageHeaderWrapRectangle = headerFill is not null,
             IsBodyWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.BodyParagraph,
@@ -995,7 +994,7 @@ internal sealed partial class DocxReader
             : preset == "rect" && anchor is (null or "t");
     }
 
-    private static bool HasFixedTextBoxFlowClip(XElement? content, XElement? bodyProperties)
+    private static bool HasFixedTextBoxFlowClip(XElement? content, XElement? bodyProperties, bool allowImplicitNoAutofit = false)
     {
         XElement? shape = ReadTextBoxShapeProperties(content);
         return shape is not null && bodyProperties is not null && bodyProperties.Parent == shape.Parent &&
@@ -1003,7 +1002,7 @@ internal sealed partial class DocxReader
             OoxXml.TrimXmlToken((string?)bodyProperties.Attribute("anchor")) is (null or "t") &&
             !OoxXml.ParseOptionalBool(bodyProperties, "anchorCtr") &&
             bodyProperties.Attribute("horzOverflow") is null && bodyProperties.Attribute("vertOverflow") is null &&
-            bodyProperties.Element(DrawingNamespace + "noAutofit") is not null &&
+            (allowImplicitNoAutofit || bodyProperties.Element(DrawingNamespace + "noAutofit") is not null) &&
             bodyProperties.Element(DrawingNamespace + "spAutoFit") is null &&
             bodyProperties.Element(DrawingNamespace + "normAutofit") is null &&
             HasPlainTextBoxFlow(shape, bodyProperties);
