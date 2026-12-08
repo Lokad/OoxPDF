@@ -2208,8 +2208,11 @@ internal static class DocxTablesLayoutTests
             for (int clearCount = 1; clearCount <= 2; clearCount++)
             {
                 var tabClear = Layout(mode, positioned: true, count: clearCount, leadingTab: true);
+                var declared = Layout(mode, positioned: true, count: clearCount, leadingTab: true, declareTabNamespace: true);
                 var noFloat = Layout(mode, positioned: false, count: clearCount, leadingTab: true);
                 TestAssert.Equal(clearCount, tabClear.BreakLines.Length);
+                TestAssert.Equal((tabClear.BreakLines.Length, tabClear.FollowingPage, tabClear.Following),
+                    (declared.BreakLines.Length, declared.FollowingPage, declared.Following));
                 TestAssert.Equal(clearCount + 1, noFloat.BreakLines.Length);
                 TestAssert.Equal(16d, tabClear.Following - noFloat.Following);
                 TestAssert.Equal("", tabClear.BreakLines[^1].Text);
@@ -2275,7 +2278,7 @@ internal static class DocxTablesLayoutTests
             OoxPdfDocxMarkupMode mode, bool positioned, bool clear = true, bool spacer = false,
             int count = 1, string? text = null, bool trailingClear = false, bool leadingTab = false,
             bool packed = false, string? leadingText = null, int tableOffset = 1, int tableGap = 0,
-            int? pageHeight = null, Action<XElement>? changePosition = null)
+            int? pageHeight = null, Action<XElement>? changePosition = null, bool declareTabNamespace = false)
         {
             const int tableWidth = 4820;
             var table = WordNestedTablePaginationProbeTable([tableWidth],
@@ -2299,7 +2302,9 @@ internal static class DocxTablesLayoutTests
             spacing.SetAttributeValue(w + "after", 120);
             var run = new XElement(w + "r");
             if (leadingText is not null) run.Add(new XElement(w + "t", leadingText));
-            if (leadingTab) run.Add(new XElement(w + "tab"));
+            if (leadingTab)
+                run.Add(new XElement(w + "tab",
+                    declareTabNamespace ? new XAttribute(XNamespace.Xmlns + "unused", "urn:lokad:unused") : null));
             if (run.HasElements) paragraph.Add(run);
             for (int i = 0; i < count; i++)
             {

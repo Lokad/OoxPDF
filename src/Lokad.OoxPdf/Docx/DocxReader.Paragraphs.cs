@@ -2875,7 +2875,7 @@ internal sealed partial class DocxReader
                 cancellationToken.ThrowIfCancellationRequested();
                 if (child.Name == w + "rPr") continue;
                 if (prefixLength == 0 && allowTabPrefix && child.Name == w + "tab" &&
-                    !child.HasAttributes && !child.Nodes().Any())
+                    child.Attributes().All(attribute => attribute.IsNamespaceDeclaration) && !child.Nodes().Any())
                 {
                     prefixLength = 1;
                     continue;
