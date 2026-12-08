@@ -48,7 +48,14 @@ internal static class PptxTextSpacingTests
         AssertTabPosition(RenderTabProbe(direct + TabProbeRun(TabbedText)), 96d);
         AssertTabPosition(RenderTabProbe("<a:pPr/>" + TabProbeRun(TabbedText), listStyle: inherited), 96d);
         AssertTabPosition(RenderTabProbe("""<a:pPr defTabSz="508000"/>""" + TabProbeRun(TabbedText), listStyle: inherited), 112d);
-        AssertTabPosition(RenderTabProbe("""<a:pPr defTabSz="0"/>""" + TabProbeRun(TabbedText)), 144d);
+        var adjacent = PortableRenderingTests.ReadPaintedSourceLabel(RenderTabProbe(TabProbeRun("AB")), "AB");
+        foreach (string zero in new[] { "0", "0pt" })
+        {
+            var zeroTab = RenderTabProbe($"<a:pPr defTabSz='{zero}'/>" + TabProbeRun(TabbedText), listStyle: inherited);
+            TestAssert.True(adjacent.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(zeroTab, "AB")),
+                "An authored zero default leaves both glyphs at their adjacent positions.");
+        }
+        AssertTabPosition(RenderTabProbe("""<a:pPr defTabSz="0.00001pt"/>""" + TabProbeRun(TabbedText)), 144d);
         string physicalInherited = inherited.Replace("304800", "24pt", StringComparison.Ordinal);
         AssertTabPosition(RenderTabProbe("<a:pPr/>" + TabProbeRun(TabbedText), listStyle: physicalInherited), 96d);
 

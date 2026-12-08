@@ -375,6 +375,7 @@
     "=PptxParagraphAlignmentAcceptsXmlWhitespaceAcrossStyleOwners",
     "PptxPlaceholderFramesKeepInkAndLinksAcrossEmptyOwners",
     "PptxPlaceholderIndicesKeepNumericOwnersAndExplicitFallbacks",
+    "=PptxIndexedPlaceholderInheritsTheMatchedTextStyleType",
     "PptxSyntheticSlidePlaceholderTextUsesInheritedBounds",
     "PptxSyntheticInheritedPlaceholderTextIsSkipped",
     "PptxTextModelDirectTopAnchorOverridesInheritedBottomAnchor",
@@ -19193,6 +19194,8 @@
   "pptx-text-oracle-portability": [
     "=PptxTextBoxListDefaultsPreservePaintedBulletsAndWrap",
     "=PptxAuthoredDefaultTabSizeResolvesAcrossTheParagraphCascade",
+    "=PptxIndexedPlaceholderInheritsTheMatchedTextStyleType",
+    "=PptxOrdinarySlideTextBoxUsesPresentationTabDefaults",
     "=PptxAuthoredOuterParagraphSpacingMatchesLiteralInsets",
     "=PptxRightTabFitsSplitFieldAndLinkAtTheFrameEdge",
     "=PptxCenterTabFitsAllSplitFieldGlyphsInsideTheClip",

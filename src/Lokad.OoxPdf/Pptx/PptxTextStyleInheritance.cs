@@ -49,16 +49,33 @@ internal static class PptxTextStyleInheritance
             layers.Add(new(name, kind, FindParagraphStyle(styles, levelName)));
         }
 
-        layers.Add(new("inherited.txStyle", PptxParagraphStyleLayerKind.InheritedTextStyle,
-            FindInheritedTextStyle(shape, placeholderSources, levelName)));
+        XElement? inheritedStyle = FindInheritedTextStyle(
+            PptxPlaceholderMatcher.ReadTextStylePlaceholderType(shape, placeholders), placeholderSources, levelName);
+        // An ordinary slide textbox takes its tab grid from its own style or
+        // presentation defaults. Other inherited paragraph properties still apply.
+        if (inheritedStyle?.Attribute("defTabSz") is not null &&
+            shape.Document?.Root?.Name == PresentationNamespace + "sld" &&
+            PptxPlaceholderMatcher.ReadShapePlaceholder(shape) is null &&
+            OoxXml.ParseOptionalBool(shape.Element(PresentationNamespace + "nvSpPr")?
+                .Element(PresentationNamespace + "cNvSpPr"), "txBox"))
+        {
+            inheritedStyle = new XElement(inheritedStyle);
+            inheritedStyle.Attribute("defTabSz")!.Remove();
+        }
+        layers.Add(new("inherited.txStyle", PptxParagraphStyleLayerKind.InheritedTextStyle, inheritedStyle));
         layers.Add(new("defaultTextStyle", PptxParagraphStyleLayerKind.DefaultTextStyle,
             FindParagraphStyle(defaultTextStyle, levelName)));
         return layers;
     }
 
-    private static XElement? FindInheritedTextStyle(XElement shape, IReadOnlyList<XDocument> placeholderSources, string levelName)
+    private static XElement? FindInheritedTextStyle(string? placeholderType, IReadOnlyList<XDocument> placeholderSources, string levelName)
     {
-        string styleName = ReadPlaceholderTextStyleName(shape);
+        string styleName = placeholderType switch
+        {
+            "title" or "ctrTitle" => "titleStyle",
+            "body" or "subTitle" => "bodyStyle",
+            _ => "otherStyle"
+        };
         foreach (XDocument source in placeholderSources)
         {
             XElement? style = source.Root?
@@ -90,20 +107,5 @@ internal static class PptxTextStyleInheritance
     {
         return styles?.Element(DrawingNamespace + levelName) ??
             styles?.Element(DrawingNamespace + "defPPr");
-    }
-
-    private static string ReadPlaceholderTextStyleName(XElement shape)
-    {
-        string? placeholderType = (string?)shape
-            .Element(PresentationNamespace + "nvSpPr")
-            ?.Element(PresentationNamespace + "nvPr")
-            ?.Element(PresentationNamespace + "ph")
-            ?.Attribute("type");
-        return placeholderType switch
-        {
-            "title" or "ctrTitle" => "titleStyle",
-            "body" or "subTitle" => "bodyStyle",
-            _ => "otherStyle"
-        };
     }
 }

@@ -11,12 +11,12 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
-    private static PptxTabStop ResolveTabFieldStop(
+    private static PptxTabStop? ResolveTabFieldStop(
         double cursorX, double paragraphTextX, double lineEnd, bool allowWrapping,
         ResolvedParagraphTextStyle style, IReadOnlyList<PptxTextFlowRun> runs,
         int runIndex, int segmentIndex, TextAdvanceEstimator advanceEstimator)
     {
-        PptxTabStop stop = ResolveNextTab(cursorX, paragraphTextX, style);
+        if (ResolveNextTab(cursorX, paragraphTextX, style) is not { } stop) return null;
         if (stop.Alignment == PptxTabAlignment.Left ||
             allowWrapping && stop.Position > lineEnd + PptxTextMetricRules.CoordinateTolerance)
             return stop;

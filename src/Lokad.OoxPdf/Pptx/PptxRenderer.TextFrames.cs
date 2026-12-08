@@ -690,10 +690,11 @@ internal sealed partial class PptxRenderer
 
                     if (flowSegment.Kind == PptxTextFlowSegmentKind.Tab)
                     {
-                        double tabSpaceWidth = advanceEstimator.Measure(" ", runStyle.FontSize, runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled);
                         double lineEnd = columnStartX + effectiveTextWidth;
-                        PptxTabStop stop = ResolveTabFieldStop(cursorX, paragraphTextX, lineEnd, allowWrapping,
-                            paragraphStyle, flowParagraph.Runs, runIndex, segmentIndex, advanceEstimator);
+                        if (ResolveTabFieldStop(cursorX, paragraphTextX, lineEnd, allowWrapping,
+                            paragraphStyle, flowParagraph.Runs, runIndex, segmentIndex, advanceEstimator) is not { } stop)
+                            continue;
+                        double tabSpaceWidth = advanceEstimator.Measure(" ", runStyle.FontSize, runStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, runStyle.KerningEnabled);
                         if (allowWrapping && frame.TableRowIndex.HasValue && frame.Orientation == PptxTextOrientation.Horizontal &&
                             TabNeedsOwnLine(stop, tabSpaceWidth, cursorX, paragraphTextX, lineEnd))
                         {
@@ -704,7 +705,8 @@ internal sealed partial class PptxRenderer
                             cursorX = paragraphTextX;
                             line.Reset(cursorX);
                             maxFontSize = 0d;
-                            stop = ResolveNextTab(cursorX, paragraphTextX, paragraphStyle);
+                            if (ResolveNextTab(cursorX, paragraphTextX, paragraphStyle) is not { } firstStop) continue;
+                            stop = firstStop;
                         }
 
                         TextRun tabRun = CreateFragmentRun(" ", cursorX, tabSpaceWidth, runStyle.FontSize, runStyle, preventCoalesce: true);

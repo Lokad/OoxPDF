@@ -10,7 +10,7 @@ internal static class PptxPlaceholderMatcher
 
     internal static IReadOnlyList<XElement> FindInheritedPlaceholderShapes(XElement shape, IReadOnlyList<XDocument> placeholderSources)
     {
-        XElement? placeholder = ReadPlaceholder(shape.Element(PresentationNamespace + "nvSpPr"));
+        XElement? placeholder = ReadShapePlaceholder(shape);
         if (placeholder is null)
         {
             return [];
@@ -25,6 +25,25 @@ internal static class PptxPlaceholderMatcher
         }
 
         return matches;
+    }
+
+    internal static string? ReadTextStylePlaceholderType(XElement shape, IReadOnlyList<XElement> owners)
+    {
+        XElement? placeholder = ReadShapePlaceholder(shape);
+        string? direct = (string?)placeholder?.Attribute("type");
+        if (direct is not null || !TryReadIndex((string?)placeholder?.Attribute("idx"), out uint index))
+            return direct;
+
+        // An indexed placeholder can omit its type on the slide and layout.
+        // Keep the frame matcher's fallback separate from text style ownership.
+        for (int i = owners.Count - 1; i >= 0; i--)
+        {
+            XElement? owner = ReadShapePlaceholder(owners[i]);
+            if ((string?)owner?.Attribute("type") is { } type &&
+                TryReadIndex((string?)owner.Attribute("idx"), out uint ownerIndex) && index == ownerIndex)
+                return type;
+        }
+        return null;
     }
 
     internal static XElement? FindPictureLayoutPlaceholder(XElement picture, IReadOnlyList<XDocument> placeholderSources)
@@ -63,7 +82,7 @@ internal static class PptxPlaceholderMatcher
         string normalizedType = NormalizePlaceholderType(type);
         foreach (XElement candidate in EnumerateShapes(tree))
         {
-            XElement? candidatePlaceholder = ReadPlaceholder(candidate.Element(PresentationNamespace + "nvSpPr"));
+            XElement? candidatePlaceholder = ReadShapePlaceholder(candidate);
             if (candidatePlaceholder is null)
             {
                 continue;
@@ -95,6 +114,9 @@ internal static class PptxPlaceholderMatcher
 
     private static bool TryReadIndex(string? value, out uint index) =>
         uint.TryParse(value.AsSpan().Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out index);
+
+    internal static XElement? ReadShapePlaceholder(XElement shape) =>
+        ReadPlaceholder(shape.Element(PresentationNamespace + "nvSpPr"));
 
     private static XElement? ReadPlaceholder(XElement? nonVisualProperties) =>
         nonVisualProperties?.Element(PresentationNamespace + "nvPr")?.Element(PresentationNamespace + "ph");

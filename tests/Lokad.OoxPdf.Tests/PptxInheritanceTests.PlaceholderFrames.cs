@@ -202,6 +202,68 @@ internal static partial class PptxInheritanceTests
             RenderPlaceholderFrames("", malformedPeers, PlaceholderShape("bad", PlaceholderFrame(40), "CROSSING")).Content);
     }
 
+    public static void PptxIndexedPlaceholderInheritsTheMatchedTextStyleType()
+    {
+        string master = PlaceholderShape("1", PlaceholderFrame(40));
+        string layout = PlaceholderShape("1", "").Replace(" type='body'", "", StringComparison.Ordinal);
+        PdfPage typed = Render("1", " type='body'");
+        PdfPage untyped = Render("0001", "");
+        var ink = PortableRenderingTests.ReadPaintedSourceLabel(untyped, "AB");
+        TestAssert.Equal(2, ink.Count);
+        TestAssert.Equal(typed.Content, untyped.Content);
+        TestAssert.Equal(typed.Annotations.Single(), untyped.Annotations.Single());
+        TestAssert.Equal(115d, ink[0].Origin.X);
+        TestAssert.Equal(223d, ink[1].Origin.X);
+
+        PdfPage other = Render("1", " type='obj'");
+        TestAssert.Equal(40d, PortableRenderingTests.ReadPaintedSourceLabel(other, "AB")[0].Origin.X);
+        TestAssert.Equal(other.Content, Render("3", "").Content);
+        TestAssert.Equal(other.Content, Render("bad", "").Content);
+
+        PdfPage Render(string index, string type)
+        {
+            string slide = PlaceholderShape(index, PlaceholderFrame(40), "A&#x9;B", link: true)
+                .Replace(" type='body'", type, StringComparison.Ordinal);
+            var parts = PlaceholderFrameParts(master, layout, slide);
+            Edit(parts, "ppt/slideMasters/slideMaster1.xml", xml => xml.Root!.Add(
+                new XElement(P + "txStyles",
+                    new XElement(P + "bodyStyle", new XElement(A + "lvl1pPr", new XAttribute("marL", "952500"),
+                        new XElement(A + "tabLst", new XElement(A + "tab", new XAttribute("pos", "1371600"))))),
+                    new XElement(P + "otherStyle", new XElement(A + "lvl1pPr")))));
+            PdfPage? output = null;
+            WithDeck(parts, (document, package) => output = PptxInheritanceTests.Render(document, package).Single());
+            return output ?? throw new InvalidOperationException("The placeholder did not produce a page.");
+        }
+    }
+
+    public static void PptxOrdinarySlideTextBoxUsesPresentationTabDefaults()
+    {
+        TestAssert.Equal(112d, SecondGlyphX(textBox: true));
+        TestAssert.Equal(88d, SecondGlyphX(textBox: false));
+        TestAssert.Equal(76d, SecondGlyphX(textBox: true, presentationTab: "457200"));
+        TestAssert.Equal(64d, SecondGlyphX(textBox: true, presentationTab: "457200", directTab: "304800"));
+
+        static double SecondGlyphX(bool textBox, string? presentationTab = null, string? directTab = null)
+        {
+            string slide = PlaceholderShape(null, PlaceholderFrame(40), "A&#x9;B")
+                .Replace("<p:ph type='body'/>", "", StringComparison.Ordinal);
+            if (textBox) slide = slide.Replace("<p:cNvSpPr/>", "<p:cNvSpPr txBox='1'/>", StringComparison.Ordinal);
+            if (directTab is not null)
+                slide = slide.Replace("<a:p>", $"<a:p><a:pPr defTabSz='{directTab}'/>", StringComparison.Ordinal);
+            var parts = PlaceholderFrameParts("", "", slide);
+            Edit(parts, "ppt/slideMasters/slideMaster1.xml", xml => xml.Root!.Add(
+                new XElement(P + "txStyles", new XElement(P + "otherStyle",
+                    new XElement(A + "lvl1pPr", new XAttribute("defTabSz", "609600"))))));
+            if (presentationTab is not null)
+                Edit(parts, "ppt/presentation.xml", xml => xml.Root!.Add(new XElement(P + "defaultTextStyle",
+                    new XElement(A + "lvl1pPr", new XAttribute("defTabSz", presentationTab)))));
+            double result = 0d;
+            WithDeck(parts, (document, package) => result = PortableRenderingTests.ReadPaintedSourceLabel(
+                Render(document, package).Single(), "AB")[1].Origin.X);
+            return result;
+        }
+    }
+
     public static void PptxPlaceholderLocalPaintUsesItsResolvedFrame()
     {
         string master = PlaceholderShape("1", PlaceholderFrame(40), fill: "FF0000");

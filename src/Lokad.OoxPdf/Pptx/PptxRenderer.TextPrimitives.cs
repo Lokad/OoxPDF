@@ -224,12 +224,16 @@ internal sealed partial class PptxRenderer
     {
         string? value = (string?)(paragraphProperties?.Attribute("defTabSz") ?? defaultParagraphProperties?.Attribute("defTabSz"));
         const int defaultTabStopEmus = 914400;
-        long size = OoxUnits.ReadCoordinateEmus(value) is { } authored && authored is > 0 and <= int.MaxValue
-            ? authored : defaultTabStopEmus;
-        return OoxUnits.EmuToPoints(size);
+        long? authored = OoxUnits.ReadCoordinateEmus(value);
+        if (authored is > 0 and <= int.MaxValue)
+            return OoxUnits.EmuToPoints(authored.Value);
+        if (authored == 0 && (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ||
+            OoxUnits.ReadUniversalMeasurePoints(value.AsSpan().Trim(), allowNegativeMeasure: true) == 0m))
+            return 0d;
+        return OoxUnits.EmuToPoints(defaultTabStopEmus);
     }
 
-    private static PptxTabStop ResolveNextTab(double cursorX, double paragraphTextX, ResolvedParagraphTextStyle style)
+    private static PptxTabStop? ResolveNextTab(double cursorX, double paragraphTextX, ResolvedParagraphTextStyle style)
     {
         double current = cursorX - paragraphTextX;
         foreach (PptxTabStop stop in style.TabStops)
@@ -240,6 +244,7 @@ internal sealed partial class PptxRenderer
             }
         }
 
+        if (style.DefaultTabSize == 0d) return null;
         double steps = Math.Ceiling((current + PptxTextMetricRules.CoordinateTolerance) / style.DefaultTabSize);
         return new PptxTabStop(paragraphTextX + steps * style.DefaultTabSize, PptxTabAlignment.Left);
     }
@@ -592,14 +597,16 @@ internal sealed partial class PptxRenderer
                     bool isTab = segment.Kind == PptxTextFlowSegmentKind.Tab;
                     if (isTab)
                     {
-                        PptxTabStop stop = ResolveTabFieldStop(lineWidth, 0d, textWidth, allowWrapping,
-                            paragraphStyle, flowParagraph.Runs, runIndex, segmentIndex, advanceEstimator);
+                        if (ResolveTabFieldStop(lineWidth, 0d, textWidth, allowWrapping,
+                            paragraphStyle, flowParagraph.Runs, runIndex, segmentIndex, advanceEstimator) is not { } stop)
+                            continue;
                         if (allowWrapping && isTableCell &&
                             bodyProperties.Orientation == PptxTextOrientation.Horizontal &&
                             TabNeedsOwnLine(stop, advance, lineWidth, 0d, textWidth))
                         {
                             CommitLine();
-                            stop = ResolveNextTab(0d, 0d, paragraphStyle);
+                            if (ResolveNextTab(0d, 0d, paragraphStyle) is not { } firstStop) continue;
+                            stop = firstStop;
                         }
                         advance = stop.Position - lineWidth;
                     }
