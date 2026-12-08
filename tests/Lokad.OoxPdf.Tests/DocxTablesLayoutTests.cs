@@ -1186,24 +1186,62 @@ internal static class DocxTablesLayoutTests
         TestAssert.True(tooShort.Pages[0].Items.OfType<DocxTableRowLayout>().Single().Table.SeparatedBorder is null,
             "A row without room for the perimeter falls back to the existing cell flow.");
 
+        var nestedDocument = Read("auto", "0", 40, nested: true);
+        var nestedParent = Layout(nestedDocument).Pages[0].Items.OfType<DocxTableRowLayout>().Single();
+        var nestedCell = nestedParent.Cells.Single();
+        var child = nestedCell.NestedRows.Single();
+        var ordinaryParent = Layout(Read("auto", "0", 0, nested: true, childSpacing: 0)).Pages[0].Items.OfType<DocxTableRowLayout>().Single();
+        TestAssert.True(nestedParent.Table.SeparatedBorder is not null && child.Table.SeparatedBorder is not null,
+            "The complete parent and child own their border clearances.");
+        TestAssert.Equal(4d * gap, Math.Round(nestedParent.Height - ordinaryParent.Height, 6));
+        TestAssert.Equal(gap, Math.Round(ordinaryParent.Cells[0].TextLines[0].BaselineY - nestedCell.TextLines[0].BaselineY, 6));
+        TestAssert.Equal(Math.Round(3d * gap, 6), Math.Round(ordinaryParent.Cells[0].TextLines[1].BaselineY - nestedCell.TextLines[1].BaselineY, 6));
+        double childLeft = child.Table.TableX - borderWidth / 2d;
+        double childRight = child.Table.TableX + child.Table.ResolvedTableWidth + borderWidth / 2d;
+        TestAssert.Equal(Math.Round(nestedCell.X + nestedCell.ContentPaddingLeft, 6), Math.Round(childLeft, 6));
+        TestAssert.Equal(Math.Round(nestedCell.X + nestedCell.Width - nestedCell.ContentPaddingRight, 6), Math.Round(childRight, 6));
+        var nestedPaint = new DocxRenderer(resolver, OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .RenderPagesAsync(nestedDocument, null, default).ToBlockingEnumerable().Single();
+        var nestedLevels = Regex.Matches(nestedPaint.Content, @"(?m)^[\d.]+ ([\d.]+) [\d.]+ 0\.48 re f\b")
+            .Select(match => match.Groups[1].Value).Distinct().Count();
+        TestAssert.Equal(8, nestedLevels);
+
+        var nestedFallback = Layout(Read("auto", "0", 40, pageHeight: 1200, nested: true))
+            .Pages[0].Items.OfType<DocxTableRowLayout>().Single();
+        TestAssert.True(nestedFallback.Table.SeparatedBorder is null &&
+            nestedFallback.Cells[0].NestedRows.Single().Table.SeparatedBorder is null,
+            "When the parent cannot fit its measured perimeter, both levels return to ordinary layout.");
+        var zeroChild = Layout(Read("auto", "0", 40, nested: true, childSpacing: 0))
+            .Pages[0].Items.OfType<DocxTableRowLayout>().Single();
+        TestAssert.True(zeroChild.Table.SeparatedBorder is null && zeroChild.Cells[0].NestedRows.Single().Table.SeparatedBorder is null,
+            "A collapsed nested table keeps the previous mixed-border fallback.");
+        var narrowChild = Layout(Read("auto", "0", 40, nested: true, childWidth: "100"))
+            .Pages[0].Items.OfType<DocxTableRowLayout>().Single();
+        TestAssert.True(narrowChild.Table.SeparatedBorder is null && narrowChild.Cells[0].NestedRows.Single().Table.SeparatedBorder is null,
+            "The layout keeps the previous geometry when the child admits no separate border frame.");
+
         DocxLayout Layout(DocxDocument document) => new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
             .Create(document, measurer, CancellationToken.None);
 
-        static DocxDocument Read(string widthType, string width, int spacing, int pageHeight = 6000, bool preceding = false)
+        static DocxDocument Read(string widthType, string width, int spacing, int pageHeight = 6000, bool preceding = false,
+            bool nested = false, int childSpacing = 40, string childWidth = "5000")
         {
             string borders = string.Concat(new[] { "top", "left", "bottom", "right", "insideH", "insideV" }
                 .Select(edge => $"""<w:{edge} w:val="single" w:sz="4" w:color="000000"/>"""));
-            string body = $"""
-                {(preceding ? Paragraph("Before") : "")}
-                <w:tbl><w:tblPr><w:tblW w:w="{width}" w:type="{widthType}"/>
-                  <w:tblCellSpacing w:w="{spacing}" w:type="dxa"/><w:tblBorders>{borders}</w:tblBorders>
-                </w:tblPr><w:tblGrid><w:gridCol w:w="800"/><w:gridCol w:w="1200"/></w:tblGrid>
-                  <w:tr>
-                    <w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/></w:tcPr>{Paragraph("Left")}</w:tc>
-                    <w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/></w:tcPr>{Paragraph("Right")}</w:tc>
-                  </w:tr>
-                </w:tbl>{Paragraph("After")}
+            string Table(string type, string preferred, int gapTwips, string grid, string cells) => $"""
+                <w:tbl><w:tblPr><w:tblW w:w="{preferred}" w:type="{type}"/>
+                  <w:tblCellSpacing w:w="{gapTwips}" w:type="dxa"/><w:tblBorders>{borders}</w:tblBorders>
+                </w:tblPr><w:tblGrid>{grid}</w:tblGrid><w:tr>{cells}</w:tr></w:tbl>
                 """;
+            static string Cell(int widthTwips, string content) =>
+                $"""<w:tc><w:tcPr><w:tcW w:w="{widthTwips}" w:type="dxa"/></w:tcPr>{content}</w:tc>""";
+            const string twoColumns = """<w:gridCol w:w="800"/><w:gridCol w:w="1200"/>""";
+            string twoCells = Cell(800, Paragraph("Left")) + Cell(1200, Paragraph("Right"));
+            string table = nested
+                ? Table(widthType, width, spacing, """<w:gridCol w:w="2400"/>""", Cell(2400,
+                    Paragraph("Before child") + Table("pct", childWidth, childSpacing, twoColumns, twoCells) + Paragraph("After child")))
+                : Table(widthType, width, spacing, twoColumns, twoCells);
+            string body = (preceding ? Paragraph("Before") : "") + table + Paragraph("After");
             var parts = new Dictionary<string, string>
             {
                 ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,

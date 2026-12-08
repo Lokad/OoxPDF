@@ -119,6 +119,8 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   Simple single-row body tables with positive cell spacing and uniform solid
   rules can paint separate table and cell borders. Automatic width grows to
   contain the gaps. A preferred width reserves the gaps inside its perimeter.
+  A matching single-row percentage-width table can paint inside the parent
+  cell's measured text box when the complete parent row fits.
   Complete body tables with explicit page offsets can sit beside the body or
   clear its leading blank lines. Eligible direct header tables with explicit
   page offsets paint at their own positions and clear the full width of each

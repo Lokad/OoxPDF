@@ -2017,15 +2017,17 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxPageNumber?>? headerSourcePages = null,
         IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? cellWrapClearances = null,
         double? physicalPageRight = null, double? physicalBodyHeight = null,
-        bool isNestedInCell = false, bool fitStandalonePictures = false)
+        bool isNestedInCell = false, bool fitStandalonePictures = false, bool separateNestedBorders = false)
     {
         DocxResolvedTableGrid ordinaryGrid = ResolveTableGrid(table, x, availableWidth, paragraphSpacingScale,
             textMeasurer, defaultTabStopPoints, pageNumber, pageCount, commentMarkerLabels, mathEquations,
             cancellationToken, anchorAuthoredCellText, headerSourcePages, physicalPageRight, isNestedInCell, fitStandalonePictures);
         DocxSeparatedTableBorder? separatedBorder = null;
         DocxResolvedTableGrid grid = ordinaryGrid;
-        if (adjustAlignedMinimumMargins && allowAutomaticMinimumGridPlacement && paragraphSpacingScale == 1d &&
-            ResolveSeparatedTableGrid(table, ordinaryGrid, x + availableWidth, out var border) is { } separatedGrid)
+        bool separateBorders = isNestedInCell ? separateNestedBorders :
+            adjustAlignedMinimumMargins && allowAutomaticMinimumGridPlacement;
+        if (separateBorders && paragraphSpacingScale == 1d &&
+            ResolveSeparatedTableGrid(table, ordinaryGrid, x, availableWidth, isNestedInCell, out var border) is { } separatedGrid)
         {
             separatedBorder = border;
             grid = separatedGrid;
@@ -2057,6 +2059,7 @@ internal sealed partial class DocxLayoutEngine
         var rowHeights = new double[table.Rows.Count];
         var rowBottomMargins = new double[table.Rows.Count];
         var boundaryMinimumRowHeights = new double[table.Rows.Count];
+        bool nestedSeparationDeclined = false;
         HashSet<int>? oversizedKeptRows = null;
         var mergeSpans = adjustAlignedMinimumMargins && alignedMinimumAvailableHeight is not null && textMeasurer is not null
             ? FindCompleteMergeSpans(table, mathEquations, cancellationToken,
@@ -2080,7 +2083,9 @@ internal sealed partial class DocxLayoutEngine
             double contentHeight = row.Cells
                 .Select((cell, columnIndex) =>
                 {
-                    DocxTableCellContentHeight measured = MeasureTableCellContentHeight(cell, cellWidths[columnIndex], textMeasurer, defaultTabStopPoints, rowTopPadding, rowPageNumber, pageCount, paragraphSpacingScale, mathEquations, cancellationToken, parentCellContentWidth, grid.FitsNestedPictures);
+                    DocxTableCellContentHeight measured = MeasureTableCellContentHeight(cell, cellWidths[columnIndex], textMeasurer, defaultTabStopPoints, rowTopPadding, rowPageNumber, pageCount, paragraphSpacingScale, mathEquations, cancellationToken, parentCellContentWidth, grid.FitsNestedPictures,
+                        separatesNestedBorders: tableContext.SeparatedBorder is not null);
+                    nestedSeparationDeclined |= measured.NestedSeparationDeclined;
                     double full = measured.Resolve(adjustAlignedMinimumMargins && paragraphSpacingScale == 1d &&
                         IsEligibleTableMinimumCell(table, row, cell, textMeasurer));
                     if (cellWrapClearances?.GetValueOrDefault(cell) is { } clearance)
@@ -2149,13 +2154,13 @@ internal sealed partial class DocxLayoutEngine
                 isLastRow: rowIndex == table.Rows.Count - 1, rowIndex: rowIndex);
         }
 
-        if (separatedBorder is not null && !FitsLineAdvance(rowHeights[0], pageContentHeight))
+        if (separatedBorder is not null && (nestedSeparationDeclined || !FitsLineAdvance(rowHeights[0], pageContentHeight)))
         {
             grid = ordinaryGrid;
             tableContext = tableContext with
             {
                 ResolvedColumnWidths = grid.ResolvedColumnWidths, ResolvedTableWidth = grid.TargetTableWidth,
-                SeparatedBorder = null
+                TableX = grid.TableX, SeparatedBorder = null
             };
             rowHeights[0] = MeasureTableRowHeight(table.Rows[0], grid.EffectiveColumns, grid.Scale, isLastRow: true, rowIndex: 0);
         }
@@ -2196,15 +2201,51 @@ internal sealed partial class DocxLayoutEngine
     }
 
     private static DocxResolvedTableGrid? ResolveSeparatedTableGrid(DocxTable table, DocxResolvedTableGrid grid,
-        double frameRight, out DocxSeparatedTableBorder border)
+        double frameX, double frameWidth, bool isNestedInCell, out DocxSeparatedTableBorder border)
     {
         border = default;
+        if (ResolveSeparatedTableBorder(table, isNestedInCell) is not { } separation ||
+            table.Rows[0].Cells.Count != grid.ResolvedColumnWidths.Count)
+            return null;
+
+        // Auto adds a gap at each edge and between tracks. A preferred
+        // outer width instead reserves those gaps within the tracks.
+        double ordinaryWidth = grid.ResolvedColumnWidths.Sum();
+        int cellCount = grid.ResolvedColumnWidths.Count;
+        double outerWidth = table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Auto
+            ? ordinaryWidth + 2d * separation.CellSpacing * (cellCount + 1) : grid.TargetTableWidth;
+        double width = separation.Width;
+        double tableX = grid.TableX;
+        double left = width / 2d;
+        double right = frameX + frameWidth - width / 2d;
+        if (isNestedInCell)
+        {
+            if (tableX < frameX - .001d) return null;
+            // Both half-strokes must fit inside the parent's content box.
+            left = frameX + width / 2d;
+            tableX = Math.Max(tableX, left);
+            if (table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Percent &&
+                DocxTable.TryReadPercentWidth(table.PreferredWidthValue, out int percent) && percent is > 0 and <= 5000)
+                outerWidth = Math.Min(frameWidth * percent / 5000d, right - tableX);
+        }
+        double usableWidth = outerWidth - 2d * separation.SideInset - (cellCount - 1) * separation.CellGap;
+        if (ordinaryWidth <= 0d || usableWidth <= 0d || tableX < left ||
+            tableX + outerWidth > right + .001d)
+            return null;
+
+        var innerColumns = grid.ResolvedColumnWidths.Select(column => column * usableWidth / ordinaryWidth).ToArray();
+        if (innerColumns.Any(column => column <= width)) return null;
+        border = separation;
+        return grid with { TableX = tableX, TargetTableWidth = outerWidth, EffectiveColumns = innerColumns, Scale = 1d, ResolvedColumnWidths = innerColumns };
+    }
+
+    private static DocxSeparatedTableBorder? ResolveSeparatedTableBorder(DocxTable table, bool isNestedInCell)
+    {
         if (table is not { UniformOuterBorder: { } rule, Rows: [var row], HasExplicitGrid: true,
                 HasFloatingPosition: false, Alignment: DocxTextAlignment.Left, Revisions.Count: 0 } ||
             row is not { GridBefore: 0, HasHorizontalMerge: false, IsHeader: false, Revisions.Count: 0,
                 TablePropertyExceptionCellMargins: null, CellSpacingOverridePoints: null } ||
-            row.Cells.Count != grid.ResolvedColumnWidths.Count || row.PageBreakBefore ||
-            !HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) ||
+            row.PageBreakBefore || !HasAutomaticTableRowHeight(row.HeightPoints, row.HeightRuleValue) ||
             table.ResolveCellSpacing(row) is not (> 0d and double spacing) ||
             DocxTableBorderGeometry.ResolveVisibleWidth(rule) is not (> 0d and double width))
             return null;
@@ -2213,29 +2254,38 @@ internal sealed partial class DocxLayoutEngine
         {
             if (cell is not { GridSpan: 1, HasVerticalMerge: false, Revisions.Count: 0, NoWrap: false,
                     FitText: false, VerticalAlignment: DocxTableCellVerticalAlignment.Top, TextDirectionValue: null or "lrTb" } ||
-                DocxTableCellContent.GetBodyElements(cell) is not [DocxParagraphElement { Paragraph: var paragraph }] ||
-                paragraph is not { InlineReferences.Count: 0, DrawingOwners.Count: 0 } ||
-                !DocxPlainBodyFrame.HasFixedLineFlow(paragraph) || !DocxPlainBodyFrame.IsPlainParagraph(paragraph) ||
-                cell.Borders.Count != 4 || cell.Borders.Any(edge => !rule.HasSameStroke(edge)))
+                cell.Borders.Count != 4 || cell.Borders.Any(edge => !rule.HasSameStroke(edge)) ||
+                !CanSeparateCellContent(cell, rule, width, isNestedInCell))
                 return null;
         }
 
-        // Auto adds a gap at each edge and between tracks. A preferred
-        // outer width instead reserves those gaps within the tracks.
-        var separation = new DocxSeparatedTableBorder(rule, width, spacing);
-        double ordinaryWidth = grid.ResolvedColumnWidths.Sum();
-        int cellCount = row.Cells.Count;
-        double outerWidth = table.EffectivePreferredWidth.Kind == DocxTableWidthKind.Auto
-            ? ordinaryWidth + 2d * spacing * (cellCount + 1) : grid.TargetTableWidth;
-        double usableWidth = outerWidth - 2d * separation.SideInset - (cellCount - 1) * separation.CellGap;
-        if (ordinaryWidth <= 0d || usableWidth <= 0d || grid.TableX < width / 2d ||
-            grid.TableX + outerWidth + width / 2d > frameRight + .001d)
-            return null;
+        return new(rule, width, spacing);
+    }
 
-        var innerColumns = grid.ResolvedColumnWidths.Select(column => column * usableWidth / ordinaryWidth).ToArray();
-        if (innerColumns.Any(column => column <= width)) return null;
-        border = separation;
-        return grid with { TargetTableWidth = outerWidth, EffectiveColumns = innerColumns, Scale = 1d, ResolvedColumnWidths = innerColumns };
+    private static bool CanSeparateCellContent(DocxTableCell cell, DocxTableCellBorder rule,
+        double borderWidth, bool isNestedInCell)
+    {
+        var content = DocxTableCellContent.GetBodyElements(cell);
+        if (content.Count == 0 || content[0] is not DocxParagraphElement) return false;
+        bool containsTable = false;
+        foreach (var element in content)
+        {
+            if (element is DocxParagraphElement { Paragraph: { InlineReferences.Count: 0, DrawingOwners.Count: 0 } paragraph } &&
+                DocxPlainBodyFrame.HasFixedLineFlow(paragraph) && DocxPlainBodyFrame.IsPlainParagraph(paragraph))
+                continue;
+
+            if (isNestedInCell || containsTable || element is not DocxTableElement { Table: { } child } ||
+                child.EffectivePreferredWidth.Kind != DocxTableWidthKind.Percent ||
+                child.IndentPoints is not (null or 0d) ||
+                !DocxTable.TryReadPercentWidth(child.PreferredWidthValue, out int percent) || percent is not (> 0 and <= 5000) ||
+                ResolveSeparatedTableBorder(child, isNestedInCell: true) is not { } nested || !rule.HasSameStroke(nested.Rule) ||
+                ResolveTableCellHorizontalEdgeInset(cell, "left", cell.Margins.LeftPoints, 1d) < borderWidth ||
+                ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, 1d) < borderWidth)
+                return false;
+
+            containsTable = true;
+        }
+        return containsTable || content.Count == 1;
     }
 
     private static DocxResolvedTableGrid ResolveTableGrid(DocxTable table, double x, double availableWidth,
@@ -3917,7 +3967,8 @@ internal sealed partial class DocxLayoutEngine
                     tableContext.FitsNestedPictures, alignContent: sourceWindow is null,
                     squareWrap: FragmentCount == 1 && visualOwnership == DocxTableCellVisualOwnership.OwnCell
                         ? tableContext.CellWrapClearances?.GetValueOrDefault(contentCell)?.SquareRectangle
-                        : null);
+                        : null,
+                    separatesNestedBorders: tableContext.SeparatedBorder is not null);
             DocxCellWrapClearance? appliedWrap = !sourceConsumed && visualOwnership == DocxTableCellVisualOwnership.OwnCell
                 ? ApplyTableCellWrap(tableContext, contentCell, FragmentCount > 1,
                     ref cellTextLines, ref cellPlacedImages, ref drawingAnchors, ref cellUsedHeight,

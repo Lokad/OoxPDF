@@ -111,7 +111,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? MathEquations = null,
         CancellationToken CancellationToken = default,
         double? ParentCellContentWidth = null,
-        bool FitsNestedPictures = false);
+        bool FitsNestedPictures = false,
+        bool SeparatesNestedBorders = false);
 
     // Word hangs the full top-border width above cell content (border probes 2026-09-06: top-term deltas 0.96/1.08/0.58 vs widths 1.0/1.0/0.5); horizontal edges keep the half-width content inset.
     // W6-a1: fixed table geometry joins scaled space; fixedScale reuses the layout
@@ -155,6 +156,7 @@ internal sealed partial class DocxLayoutEngine
 
     private readonly record struct DocxTableCellContentHeight(double FullHeight, double MinimumPictureOverlap)
     {
+        public bool NestedSeparationDeclined { get; init; }
         public double TrailingAfterSpacing { get; init; }
         public bool ContainsMath { get; init; }
         public double Resolve(bool minimumPicturesOwned) => minimumPicturesOwned &&
@@ -189,7 +191,8 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null,
         CancellationToken cancellationToken = default,
         double? parentCellContentWidth = null,
-        bool fitsNestedPictures = false)
+        bool fitsNestedPictures = false,
+        bool separatesNestedBorders = false)
     {
         var measureContext = new DocxTableCellLayoutContext(
             TextMeasurer: textMeasurer,
@@ -201,7 +204,8 @@ internal sealed partial class DocxLayoutEngine
             MathEquations: mathEquations,
             CancellationToken: cancellationToken,
             ParentCellContentWidth: parentCellContentWidth,
-            FitsNestedPictures: fitsNestedPictures);
+            FitsNestedPictures: fitsNestedPictures,
+            SeparatesNestedBorders: separatesNestedBorders);
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
         var hiddenMark = DocxTableCellContent.GetHiddenEndCellMark(cell, bodyElements, cancellationToken);
         double paddingTop = rowTopPadding ?? ResolveTableCellVerticalPadding(cell.Margins.TopPoints, paragraphSpacingScale);
@@ -231,6 +235,7 @@ internal sealed partial class DocxLayoutEngine
         double? firstBaselineInset = null;
         double minimumPictureOverlap = 0d;
         bool containsMath = false;
+        bool nestedSeparationDeclined = false;
         double pendingSpacingAfter = 0d;
         DocxParagraph? previousParagraph = null;
         bool previousParagraphHasText = false;
@@ -248,7 +253,10 @@ internal sealed partial class DocxLayoutEngine
                 previousParagraph = null;
                 previousParagraphHasText = false;
                 previousParagraphHasTextLines = false;
-                contentHeight += MeasureNestedTableHeight(tableElement.Table, textWidth, measureContext);
+                var frame = CreateNestedTableLayoutFrame(tableElement.Table, tableIndex: -1, x: 0d, textWidth,
+                    pageContentHeight: double.MaxValue / 4d, measureContext);
+                contentHeight += frame.RowHeights.Sum();
+                nestedSeparationDeclined |= measureContext.SeparatesNestedBorders && frame.Context.SeparatedBorder is null;
                 continue;
             }
 
@@ -443,7 +451,7 @@ internal sealed partial class DocxLayoutEngine
         if (stackedBoxDepth > 0d)
             trailingAfter = Math.Min(trailingAfter, fullHeight - stackedBoxDepth);
         return new(fullHeight, minimumPictureOverlap)
-        { TrailingAfterSpacing = trailingAfter, ContainsMath = containsMath };
+        { TrailingAfterSpacing = trailingAfter, ContainsMath = containsMath, NestedSeparationDeclined = nestedSeparationDeclined };
 
         void ClearStackedBoxFrame()
         {
@@ -451,18 +459,21 @@ internal sealed partial class DocxLayoutEngine
         }
     }
 
-    private static double MeasureNestedTableHeight(
+    private static DocxTableLayoutFrame CreateNestedTableLayoutFrame(
         DocxTable table,
+        int tableIndex,
+        double x,
         double availableWidth,
-        DocxTableCellLayoutContext context)
-    {
-        DocxTableLayoutFrame frame = CreateTableLayoutFrame(
+        double pageContentHeight,
+        DocxTableCellLayoutContext context) =>
+        CreateTableLayoutFrame(
             table,
-            tableIndex: -1,
+            tableIndex,
             sourceBlockIndex: -1,
-            x: 0d,
-            availableWidth: availableWidth,
-            pageContentHeight: double.MaxValue / 4d,
+            x,
+            availableWidth,
+            // The complete parent row owns admission for both sets of borders.
+            pageContentHeight: context.SeparatesNestedBorders ? double.MaxValue / 4d : pageContentHeight,
             context.TextMeasurer,
             context.DefaultTabStopPoints,
             pageNumber: context.PageNumber,
@@ -472,9 +483,8 @@ internal sealed partial class DocxLayoutEngine
             cancellationToken: context.CancellationToken,
             anchorAuthoredCellText: false,
             isNestedInCell: true,
-            fitStandalonePictures: context.FitsNestedPictures);
-        return frame.RowHeights.Sum();
-    }
+            fitStandalonePictures: context.FitsNestedPictures,
+            separateNestedBorders: context.SeparatesNestedBorders);
 
     internal static (IReadOnlyList<DocxTextLineLayout> Lines, IReadOnlyList<DocxInlineImageLayout> PlacedImages,
         IReadOnlyList<DocxInlineTextBoxLayout> PlacedBoxes, IReadOnlyList<DocxTableRowLayout> NestedRows,
@@ -497,7 +507,8 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken = default,
         double? parentCellContentWidth = null,
         bool fitsNestedPictures = false,
-        bool alignContent = true, DocxCellSquareWrapRectangle? squareWrap = null)
+        bool alignContent = true, DocxCellSquareWrapRectangle? squareWrap = null,
+        bool separatesNestedBorders = false)
     {
         var context = new DocxTableCellLayoutContext(
             TextMeasurer: textMeasurer,
@@ -509,7 +520,8 @@ internal sealed partial class DocxLayoutEngine
             MathEquations: mathEquations,
             CancellationToken: cancellationToken,
             ParentCellContentWidth: parentCellContentWidth,
-            FitsNestedPictures: fitsNestedPictures);
+            FitsNestedPictures: fitsNestedPictures,
+            SeparatesNestedBorders: separatesNestedBorders);
         IReadOnlyList<DocxBodyElement> bodyElements = DocxTableCellContent.GetBodyElements(cell);
         if (bodyElements.Count == 0)
         {
@@ -628,11 +640,8 @@ internal sealed partial class DocxLayoutEngine
                 pendingSpacingAfter = 0d;
                 previousParagraph = null;
                 previousParagraphHasText = false;
-                var frame = CreateTableLayoutFrame(tableElement.Table, nestedTableIndex++, sourceBlockIndex: -1,
-                    cellX + paddingLeft, textWidth, cellHeight, measurer, context.DefaultTabStopPoints,
-                    context.CancellationToken, context.PageNumber, context.PageCount,
-                    context.ParagraphSpacingScale, mathEquations: context.MathEquations, anchorAuthoredCellText: false,
-                    isNestedInCell: true, fitStandalonePictures: context.FitsNestedPictures);
+                var frame = CreateNestedTableLayoutFrame(tableElement.Table, nestedTableIndex++,
+                    cellX + paddingLeft, textWidth, cellHeight, context);
                 for (int rowIndex = 0; rowIndex < tableElement.Table.Rows.Count; rowIndex++)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
