@@ -738,6 +738,9 @@ internal sealed partial class DocxReader
         return ReadPlainWrapFill(anchor, frame, themeColors, token);
     }
 
+    private static bool IsAbsentOrFalseDrawingFlag(XAttribute? attribute) =>
+        attribute is null || OoxBoolean.IsXmlFalse(attribute.Value, StringComparison.Ordinal);
+
     private static RgbColor? ReadPlainWrapFill(XElement anchor, WrapRectangleFrame frame,
         IReadOnlyDictionary<string, string>? themeColors, CancellationToken token)
     {
@@ -752,9 +755,9 @@ internal sealed partial class DocxReader
             drawing.Parent is not { } run || run.Name != w + "r") return null;
         var owner = DocxSourceXml.FindInlineSourceOwner(run, token);
         if (owner?.Name != w + "p" || owner.Parent?.Name != w + (cell ? "tc" : body ? "body" : "hdr") ||
-            (string?)anchor.Attribute("behindDoc") is not (null or "0" or "false") ||
-            (string?)anchor.Attribute("simplePos") is not (null or "0" or "false") ||
-            (string?)anchor.Element(wp + "docPr")?.Attribute("hidden") is not (null or "0" or "false")) return null;
+            !IsAbsentOrFalseDrawingFlag(anchor.Attribute("behindDoc")) ||
+            !IsAbsentOrFalseDrawingFlag(anchor.Attribute("simplePos")) ||
+            !IsAbsentOrFalseDrawingFlag(anchor.Element(wp + "docPr")?.Attribute("hidden"))) return null;
         var horizontal = anchor.Element(wp + "positionH");
         var vertical = anchor.Element(wp + "positionV");
         bool square = (string?)anchor.Element(wp + "wrapSquare")?.Attribute("wrapText") == "bothSides";

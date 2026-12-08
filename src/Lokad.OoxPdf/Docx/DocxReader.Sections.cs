@@ -330,7 +330,7 @@ internal sealed partial class DocxReader
             paragraph.Name != w + "p" ||
             paragraph.Parent?.Name != w + "body" ||
             BlocksPlainRectangleForBidi(paragraph) ||
-            (string?)inline.Element(wp + "docPr")?.Attribute("hidden") is not (null or "0" or "false") ||
+            !IsAbsentOrFalseDrawingFlag(inline.Element(wp + "docPr")?.Attribute("hidden")) ||
             inline.Element(wp + "effectExtent") is { } effect && ReadEffectExtent(effect) != (0d, 0d, 0d, 0d))
             return null;
 

@@ -2753,6 +2753,7 @@ internal static class DocxGlyphlessAnchorTests
         const string raisedStyle = """<w:rStyle w:val="Raised"/>""";
         const string loweredStyle = """<w:rStyle w:val="Lowered"/>""";
         const string neutral = """<w:position w:val="0"/>""";
+        const string fillPattern = @"(?m)^([\d.]+) ([\d.]+) 24 24 re f\r?$";
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var (mode, geometry) in Views())
         {
@@ -2764,7 +2765,7 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(baseline.Y, between.Y);
             TestAssert.Equal(baseline.Y, after.Y);
             TestAssert.Equal(0, page.Images.Count);
-            var fills = Regex.Matches(page.Content, @"(?m)^([\d.]+) ([\d.]+) 24 24 re f\r?$");
+            var fills = Regex.Matches(page.Content, fillPattern);
             TestAssert.Equal(2, fills.Count);
             TestAssert.DoesNotContain("24 24 re W n", page.Content);
             TestAssert.True(fills[0].Index > page.Content.LastIndexOf("\nET", StringComparison.Ordinal),
@@ -2776,6 +2777,18 @@ internal static class DocxGlyphlessAnchorTests
                 Math.Abs(lowered.Y - baseline.Y + 15d) < .001d &&
                 Math.Abs(raised.X + 24d - between.X) < .001d && Math.Abs(lowered.X + 24d - after.X) < .001d,
                 "The full authored vectors consume their inline widths and retain signed external paint.");
+
+            string secondRectangle = Text("Between") + Shape(-30);
+            var explicitVisible = Render(Shape(10, hidden: " false ") + secondRectangle);
+            TestAssert.Equal(page.Content, explicitVisible.Single().Content);
+
+            var withoutFirst = Render(secondRectangle);
+            var hiddenFirst = Render(Shape(10, hidden: "true") + secondRectangle);
+            var remainingFill = Regex.Matches(hiddenFirst.Single().Content, fillPattern).Single();
+            TestAssert.Equal(Regex.Matches(withoutFirst.Single().Content, fillPattern).Single().Value,
+                remainingFill.Value);
+            foreach (string label in new[] { "AfterBoth", "Following" })
+                TestAssert.Equal(FindLabel(withoutFirst, label), FindLabel(hiddenFirst, label));
 
             var inherited = Render(Shape(10, format: raisedStyle) + Text("Between") + Shape(-30, format: loweredStyle));
             TestAssert.Equal(page.Content, inherited.Single().Content);
@@ -2818,14 +2831,15 @@ internal static class DocxGlyphlessAnchorTests
 
         static string Text(string value) => $"<w:r><w:t>{value}</w:t></w:r>";
 
-        static string Shape(int halfPoints, string rotation = "0", string? format = null)
+        static string Shape(int halfPoints, string rotation = "0", string? format = null, string? hidden = null)
         {
             format ??= $"""<w:position w:val="{halfPoints}"/>""";
+            string hiddenAttribute = hidden is null ? "" : $" hidden=\"{hidden}\"";
             return $"""
                 <w:r><w:rPr>{format}</w:rPr>
                   <w:drawing xmlns:wp="{OoxNamespaces.WordprocessingDrawingNamespace}" xmlns:a="{OoxNamespaces.DrawingNamespace}"
                              xmlns:wps="{OoxNamespaces.WordprocessingShapeNamespace}">
-                    <wp:inline><wp:extent cx="304800" cy="304800"/><wp:docPr id="{(halfPoints > 0 ? 1 : 2)}" name="Box"/>
+                    <wp:inline><wp:extent cx="304800" cy="304800"/><wp:docPr id="{(halfPoints > 0 ? 1 : 2)}" name="Box"{hiddenAttribute}/>
                       <a:graphic><a:graphicData uri="{OoxNamespaces.WordprocessingShapeNamespace}">
                         <wps:wsp><wps:cNvSpPr/><wps:spPr>
                           <a:xfrm rot="{rotation}"><a:off x="0" y="0"/><a:ext cx="304800" cy="304800"/></a:xfrm>
@@ -3055,6 +3069,26 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Contains(rectangle, rehomed[1].Content);
             TestAssert.Equal(1, rehomed.Count(page => page.Content.Contains(rectangle, StringComparison.Ordinal)));
 
+            foreach (string value in new[] { " false ", " 0 " })
+            {
+                foreach (var (attribute, anchor) in new[]
+                {
+                    ("simplePos", Anchor("rect", simplePos: value)),
+                    ("behindDoc", Anchor("rect", behindDoc: value)),
+                    ("hidden", Anchor("rect", hidden: value))
+                })
+                {
+                    var equivalent = RenderFrameBody(prefix + anchor + following, 15840, resolver, mode, geometry);
+                    TestAssert.True(rehomed.Select(page => page.Content).SequenceEqual(equivalent.Select(page => page.Content)),
+                        $"{attribute}='{value}' must preserve rectangle paint and body ownership on all three pages.");
+                }
+            }
+            var simplePosition = RenderFrameBody(prefix + Anchor("rect", simplePos: "true") + following,
+                15840, resolver, mode, geometry);
+            TestAssert.DoesNotContain(rectangle, simplePosition.Single().Content);
+            foreach (string label in new[] { "FirstBefore", "SecondBefore", "FirstAfter", "SecondAfter" })
+                TestAssert.Equal(1, FindLabel(simplePosition, label).Page);
+
             const string bidiOff = """<w:bidi w:val="0"/>""";
             foreach (var (ownerBidi, followingBidi) in new[] { (bidiOff, ""), ("", bidiOff) })
             {
@@ -3088,14 +3122,15 @@ internal static class DocxGlyphlessAnchorTests
         static string Following(string firstBidi = "") =>
             Paragraph("FirstAfter", firstBidi + spacing) + Paragraph("SecondAfter", spacing);
 
-        static string Anchor(string preset, int height = 705, string bidi = "") => $$"""
+        static string Anchor(string preset, int height = 705, string bidi = "", string simplePos = "0",
+            string behindDoc = "0", string? hidden = null) => $$"""
             <w:p><w:pPr>{{bidi}}{{spacing}}</w:pPr><w:r><w:drawing xmlns:wp="{{OoxNamespaces.WordprocessingDrawingNamespace}}"
                 xmlns:a="{{OoxNamespaces.DrawingNamespace}}" xmlns:wps="{{OoxNamespaces.WordprocessingShapeNamespace}}">
-              <wp:anchor behindDoc="0" simplePos="0">
+              <wp:anchor behindDoc="{{behindDoc}}" simplePos="{{simplePos}}">
                 <wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>
                 <wp:positionV relativeFrom="margin"><wp:posOffset>203200</wp:posOffset></wp:positionV>
                 <wp:extent cx="6858000" cy="{{height * 12700}}"/><wp:wrapSquare wrapText="bothSides"/>
-                <wp:docPr id="1" name="Square wrap rectangle"/>
+                <wp:docPr id="1" name="Square wrap rectangle"{{(hidden is null ? "" : $" hidden=\"{hidden}\"")}}/>
                 <a:graphic><a:graphicData uri="{{OoxNamespaces.WordprocessingShapeNamespace}}">
                   <wps:wsp><wps:cNvSpPr/><wps:spPr>
                     <a:prstGeom prst="{{preset}}"><a:avLst/></a:prstGeom>
