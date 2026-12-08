@@ -29,6 +29,11 @@ internal static partial class DocxHeaderFooterTests
             PdfPage ruleOnly = Render(Rule(behind: false), "");
             PdfPage behind = Render(Rule(behind: true), picture);
             PdfPage ahead = Render(Rule(behind: false), picture);
+            foreach (string wrapper in new[] { "smartTag", "customXml" })
+            {
+                TestAssert.Equal(behind.Content, Render(WrapRule(Rule(behind: true), wrapper), picture).Content);
+                TestAssert.Equal(ahead.Content, Render(WrapRule(Rule(behind: false), wrapper), picture).Content);
+            }
             TestAssert.True(diagnostics.All(item => item.Id != unsupported), "The supported header rules need no warning.");
             TestAssert.Equal(0, ruleOnly.Images.Count);
             _ = ReadStroke(ruleOnly);
@@ -52,10 +57,17 @@ internal static partial class DocxHeaderFooterTests
                 TestAssert.Equal("/word/header.xml", diagnostics.Single(item => item.Id == unsupported).PartName);
             }
 
-            PdfPage Render(string? rule, string bitmap)
+            diagnostics.Clear();
+            var emptyHeader = Render(null, "");
+            var hiddenRule = Render(WrapRule(Rule(behind: false), "smartTag"), "", hideParagraphRuns: true);
+            TestAssert.Equal(emptyHeader.Content, hiddenRule.Content);
+            TestAssert.Equal("/word/header.xml", diagnostics.Single(item => item.Id == unsupported).PartName);
+
+            PdfPage Render(string? rule, string bitmap, bool hideParagraphRuns = false)
             {
                 string contents = TestFixtures.DocxContentTypes.Replace("</Types>", """
                     <Override PartName="/word/header.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>
+                    <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
                     <Default Extension="png" ContentType="image/png"/></Types>
                     """, StringComparison.Ordinal);
                 var parts = new Dictionary<string, string>
@@ -63,7 +75,10 @@ internal static partial class DocxHeaderFooterTests
                     ["[Content_Types].xml"] = contents,
                     ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
                     ["word/_rels/document.xml.rels"] = $"""
-                        <Relationships xmlns="{PackageRelationshipsNamespace}"><Relationship Id="header" Type="{RelationshipsNamespace}/header" Target="header.xml"/></Relationships>
+                        <Relationships xmlns="{PackageRelationshipsNamespace}">
+                          <Relationship Id="header" Type="{RelationshipsNamespace}/header" Target="header.xml"/>
+                          <Relationship Id="styles" Type="{RelationshipsNamespace}/styles" Target="styles.xml"/>
+                        </Relationships>
                         """,
                     ["word/_rels/header.xml.rels"] = $"""
                         <Relationships xmlns="{PackageRelationshipsNamespace}"><Relationship Id="image" Type="{RelationshipsNamespace}/image" Target="media/image.png"/></Relationships>
@@ -77,7 +92,12 @@ internal static partial class DocxHeaderFooterTests
                     ["word/header.xml"] = $"""
                         <w:hdr xmlns:w="{WordprocessingNamespace}" xmlns:wp="{WordprocessingDrawingNamespace}" xmlns:a="{DrawingNamespace}"
                             xmlns:wps="{WordprocessingShapeNamespace}" xmlns:r="{RelationshipsNamespace}" xmlns:pic="{PictureNamespace}">
-                          <w:p>{rule}{bitmap}</w:p></w:hdr>
+                          <w:p>{(hideParagraphRuns ? "<w:pPr><w:pStyle w:val=\"HiddenRule\"/></w:pPr>" : "")}{rule}{bitmap}</w:p></w:hdr>
+                        """,
+                    ["word/styles.xml"] = $"""
+                        <w:styles xmlns:w="{WordprocessingNamespace}">
+                          <w:style w:type="paragraph" w:styleId="HiddenRule"><w:rPr><w:vanish/></w:rPr></w:style>
+                        </w:styles>
                         """
                 };
                 var bytes = parts.ToDictionary(part => part.Key, part => Encoding.UTF8.GetBytes(part.Value));
@@ -88,6 +108,9 @@ internal static partial class DocxHeaderFooterTests
                 return renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
             }
         }
+
+        static string WrapRule(string rule, string wrapper) =>
+            $"""<w:{wrapper} w:uri="urn:public-probe" w:element="rule">{rule}</w:{wrapper}>""";
 
         static Match ReadStroke(PdfPage page) => Regex.Matches(page.Content,
             @"(?m)^72 (?<y>[\d.]+) m 432 \k<y> l S\r?$").Cast<Match>().Single();

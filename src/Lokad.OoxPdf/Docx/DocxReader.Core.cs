@@ -606,10 +606,10 @@ internal sealed partial class DocxReader
             long.TryParse(attribute.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) && value == 0;
     }
 
-    private static bool IsHiddenDrawingRun(XElement run, DocxStyleSet styles)
+    private static bool IsHiddenDrawingRun(XElement run, DocxStyleSet styles, XElement? ownerParagraph = null)
     {
         XNamespace w = WordprocessingNamespace;
-        string? paragraphStyle = ReadEffectiveParagraphStyleId(run.Parent?.Element(w + "pPr"), styles);
+        string? paragraphStyle = ReadEffectiveParagraphStyleId((ownerParagraph ?? run.Parent)?.Element(w + "pPr"), styles);
         return ResolveRunProperties(run.Element(w + "rPr"), paragraphStyle, ReadCharacterStyleId(run),
             styles, null, out _).Hidden == true;
     }
@@ -728,7 +728,7 @@ internal sealed partial class DocxReader
             UsesTextBoxShapeAutoFit = UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: false),
             HasFixedTextBoxFlowClip = wrapKind == DocxFloatingWrapKind.None && hasExplicitFixedFrame,
             TextBoxVerticalAnchor = verticalTextAnchor,
-            HeaderRuleStroke = revision is null ? ReadHeaderRuleStroke(anchor, styles) : null,
+            HeaderRuleStroke = revision is null ? ReadHeaderRuleStroke(anchor, styles, cancellationToken) : null,
             HasEffectFreeTextBoxFrame = wrapKind == DocxFloatingWrapKind.None && hasEffectFreeFrame,
             HasFixedPlainWrapTextBox = wrapKind == DocxFloatingWrapKind.TopAndBottom &&
                 hasExplicitFixedFrame && hasEffectFreeFrame,
@@ -1020,15 +1020,17 @@ internal sealed partial class DocxReader
             !OoxBoolean.IsOff((string?)bidi.Attribute(w + "val"));
     }
 
-    private static (RgbColor Color, double Width)? ReadHeaderRuleStroke(XElement anchor, DocxStyleSet styles)
+    private static (RgbColor Color, double Width)? ReadHeaderRuleStroke(XElement anchor, DocxStyleSet styles,
+        CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
         XNamespace a = DrawingNamespace, wps = WordprocessingShapeNamespace;
         XElement? drawing = anchor.Parent;
         XElement? run = drawing?.Parent;
-        XElement? paragraph = run?.Parent;
-        if (drawing?.Name != w + "drawing" || run?.Name != w + "r" || paragraph?.Name != w + "p" ||
-            paragraph.Parent?.Name != w + "hdr" || BlocksPlainRectangleForBidi(paragraph) || IsHiddenDrawingRun(run, styles) ||
+        if (drawing?.Name != w + "drawing" || run?.Name != w + "r" ||
+            DocxSourceXml.FindInlineSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
+            paragraph.Parent?.Name != w + "hdr" || BlocksPlainRectangleForBidi(paragraph) ||
+            IsHiddenDrawingRun(run, styles, paragraph) ||
             OoxBoolean.IsTrue((string?)anchor.Attribute("simplePos")) ||
             anchor.Elements().Where(element => element.Name.Namespace == wp &&
                 element.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal)).Take(2).ToArray() is not [var wrap] ||

@@ -403,7 +403,7 @@ internal sealed partial class DocxReader
     private static bool IsUnsupportedFloatingDrawingAnchor(XElement anchor, IReadOnlyDictionary<string, OoxRelationship> relationships,
         bool hasPageOwner, CancellationToken token, bool supportsPageHeaderWrap, DocxStyleSet styles)
     {
-        if (hasPageOwner && ReadHeaderRuleStroke(anchor, styles) is not null) return false;
+        if (hasPageOwner && ReadHeaderRuleStroke(anchor, styles, token) is not null) return false;
         XElement? extent = anchor.Element(WordprocessingDrawingNamespace + "extent");
         if (!HasPositiveEmuAttribute(extent, "cx") || !HasPositiveEmuAttribute(extent, "cy"))
         {
