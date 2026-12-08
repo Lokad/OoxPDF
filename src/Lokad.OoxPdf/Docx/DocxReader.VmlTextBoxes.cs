@@ -76,7 +76,8 @@ internal sealed partial class DocxReader
         if (paragraph.Parent?.Name != w + "body" ||
             paragraph.Element(w + "pPr")?.Elements().Any(property => property.Name != w + "jc") == true ||
             paragraph.Elements().Where(child => child.Name != w + "pPr").Take(2).ToArray() is not [var run] ||
-            run.Name != w + "r" || run.HasAttributes || run.Elements().Take(2).ToArray() is not [var pict] ||
+            run.Name != w + "r" || run.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
+            run.Elements().Take(2).ToArray() is not [var pict] ||
             pict.Name != w + "pict" || pict.Elements().Take(3).ToArray() is not [var type, var shape] ||
             shape.Name != v + "shape" || (string?)shape.Attribute("type") is not { } reference || !IsStockVmlTextBoxType(pict, reference) ||
             type.Elements(v + "stroke").Any(stroke => stroke.HasElements || stroke.Attributes().Any(attribute =>
@@ -84,7 +85,8 @@ internal sealed partial class DocxReader
             shape.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && (attribute.Name.Namespace != XNamespace.None ||
                 attribute.Name.LocalName is not ("id" or "type" or "style" or "fillcolor"))) ||
             (string?)shape.Attribute("fillcolor") is not ['#', ..] fill || !RgbColor.TryParse(fill[1..], out var color) ||
-            shape.Elements().Take(3).ToArray() is not [var box, var wrap] || box.Name != v + "textbox" || box.HasAttributes ||
+            shape.Elements().Take(3).ToArray() is not [var box, var wrap] || box.Name != v + "textbox" ||
+            box.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
             wrap.Name != w10 + "wrap" || wrap.HasElements || (string?)wrap.Attribute("type") != "topAndBottom" ||
             wrap.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != "type" &&
                 !(attribute.Name.Namespace == XNamespace.None && attribute.Name.LocalName is "anchorx" or "anchory" && attribute.Value == "text")) ||

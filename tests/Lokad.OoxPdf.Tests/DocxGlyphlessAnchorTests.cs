@@ -4207,6 +4207,7 @@ internal static class DocxGlyphlessAnchorTests
             """);
         pict.Descendants(w + "t").Single().Value = noteText;
         XElement shape = pict.Element(v + "shape")!;
+        XElement box = shape.Element(v + "textbox")!;
         XElement wrap = shape.Element(w10 + "wrap")!;
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var (mode, geometry) in Views())
@@ -4216,6 +4217,13 @@ internal static class DocxGlyphlessAnchorTests
             var run = new XElement(w + "r", pict);
             mark.Add(run);
             PdfPage placed = Paint(mode, geometry);
+            foreach (XElement owner in new[] { run, box })
+            {
+                var declaration = new XAttribute(XNamespace.Xmlns + "unused", "urn:lokad:unused");
+                owner.Add(declaration);
+                TestAssert.Equal(placed.Content, Paint(mode, geometry).Content);
+                declaration.Remove();
+            }
             wrap.SetAttributeValue("anchorx", "text");
             wrap.SetAttributeValue("anchory", "text");
             TestAssert.Equal(placed.Content, Paint(mode, geometry).Content);
