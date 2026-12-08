@@ -50,15 +50,15 @@ internal sealed partial class DocxReader
             type.Elements().Take(5).ToArray() is [var stroke, var formulas, var path, var handles] &&
             stroke.Name == v + "stroke" && !stroke.HasElements && (string?)stroke.Attribute("joinstyle") == "miter" &&
             stroke.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == "joinstyle") &&
-            formulas.Name == v + "formulas" && !formulas.HasAttributes &&
+            formulas.Name == v + "formulas" && formulas.Attributes().All(attribute => attribute.IsNamespaceDeclaration) &&
             formulas.Elements().All(formula => formula.Name == v + "f" && !formula.HasElements &&
-                formula.Attributes().All(attribute => attribute.Name == "eqn")) &&
+                formula.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == "eqn")) &&
             formulas.Elements().Select(formula => (string?)formula.Attribute("eqn")).SequenceEqual(
                 ["val #0", "val #1", "sum height 0 #1", "sum 10800 0 #1", "sum width 0 #0", "prod @4 @3 10800", "sum width 0 @5"]) &&
             path.Name == v + "path" && !path.HasElements && path.Attributes().All(attribute => attribute.IsNamespaceDeclaration ||
                 attribute.Name == "textboxrect" || attribute.Name.Namespace == office &&
                     attribute.Name.LocalName is "connecttype" or "connectlocs" or "connectangles") &&
-            handles.Name == v + "handles" && !handles.HasAttributes &&
+            handles.Name == v + "handles" && handles.Attributes().All(attribute => attribute.IsNamespaceDeclaration) &&
             handles.Elements().Take(2).ToArray() is [var handle] && handle.Name == v + "h" && !handle.HasElements;
     }
 

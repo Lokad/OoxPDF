@@ -4320,6 +4320,14 @@ internal static class DocxGlyphlessAnchorTests
             PdfPage baseline = Paint(expectWarning: false);
             arrowRun.Add(pict);
             PdfPage visible = Paint(expectWarning: false);
+            XElement formulas = type.Element(v + "formulas")!;
+            foreach (XElement owner in new[] { formulas, formulas.Element(v + "f")!, type.Element(v + "handles")! })
+            {
+                var declaration = new XAttribute(XNamespace.Xmlns + "unused", "urn:lokad:unused");
+                owner.Add(declaration);
+                TestAssert.Equal(visible.Content, Paint(expectWarning: false).Content);
+                declaration.Remove();
+            }
             var controlLabel = Label(baseline);
             var label = Label(visible);
             TestAssert.Equal(controlLabel.X + 120d, label.X);
