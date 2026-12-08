@@ -297,14 +297,29 @@ internal static class PptxTypographyTests
     public static void PptxOrdinaryShapeTextIgnoresHorizontalFlipAndFollowsVerticalTurn()
     {
         const string label = "Rb";
+        const string foreground = """
+            <p:sp><p:spPr>
+              <a:xfrm><a:off x="6578600" y="2857500"/><a:ext cx="914400" cy="673100"/></a:xfrm>
+              <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:ln><a:noFill/></a:ln>
+            </p:spPr></p:sp>
+            """;
         foreach (int angle in new[] { 0, 30 })
         {
             // T8 pairs each horizontal flip with the same authored rectangle
             // and measured text turn, including the oblique shape rotation.
             var plain = PortableRenderingTests.ReadPaintedSourceLabel(RenderRectangleText(label, angle), label);
-            var horizontal = PortableRenderingTests.ReadPaintedSourceLabel(RenderRectangleText(label, angle, flipH: true), label);
+            string panel = angle == 0 ? foreground : "";
+            PdfPage horizontalPage = RenderRectangleText(label, angle, flipH: true, composeShapes: shape => shape + panel);
+            PdfPage groupedHorizontal = RenderRectangleText(label, angle, flipH: true,
+                composeShapes: shape => WrapRectangleTextProbe(shape) + panel);
+            TestAssert.Equal(horizontalPage.Content, groupedHorizontal.Content);
+            var horizontal = PortableRenderingTests.ReadPaintedSourceLabel(groupedHorizontal, label);
             var vertical = PortableRenderingTests.ReadPaintedSourceLabel(RenderRectangleText(label, angle, flipV: true), label);
-            var both = PortableRenderingTests.ReadPaintedSourceLabel(RenderRectangleText(label, angle, flipH: true, flipV: true), label);
+            PdfPage bothPage = RenderRectangleText(label, angle, flipH: true, flipV: true);
+            PdfPage groupedBoth = RenderRectangleText(label, angle, flipH: true, flipV: true, composeShapes: WrapRectangleTextProbe);
+            TestAssert.Equal(bothPage.Content, groupedBoth.Content);
+            var both = PortableRenderingTests.ReadPaintedSourceLabel(groupedBoth, label);
             TestAssert.True(plain.SequenceEqual(horizontal), "The horizontal flip leaves both glyph origins and ink unchanged.");
             TestAssert.True(vertical.SequenceEqual(both), "The vertical half-turn survives when both flip flags are authored.");
 
@@ -316,6 +331,17 @@ internal static class PptxTypographyTests
                 (plainAdvance + verticalAdvance).Length() < .02,
                 "The emitted glyphs follow the shape angle and its measured vertical half-turn.");
         }
+    }
+
+    private static string WrapRectangleTextProbe(string shape)
+    {
+        const int x = 180 * 12_700;
+        const int y = 120 * 12_700;
+        const int dx = 5 * 12_700;
+        const int dy = 8 * 12_700;
+        string local = shape.Replace($"""<a:off x="{x}" y="{y}"/>""",
+            $"""<a:off x="{x - dx}" y="{y - dy}"/>""", StringComparison.Ordinal);
+        return WrapTypographyShapeInGroup(local, x, y, 400 * 12_700, 160 * 12_700, dx, dy);
     }
 
     public static void PptxUprightQuarterTurnsUseTheCenteredSwappedTextFrame()
@@ -339,8 +365,23 @@ internal static class PptxTypographyTests
     }
 
     private static PdfPage RenderRectangleText(string label, int angle, bool flipH = false, bool flipV = false,
-        bool upright = false, bool swappedFrame = false)
+        bool upright = false, bool swappedFrame = false, Func<string, string>? composeShapes = null)
     {
+        string shape = $$"""
+            <p:sp>
+                <p:spPr>
+                    <a:xfrm rot="{{angle * 60000}}" flipH="{{(flipH ? 1 : 0)}}" flipV="{{(flipV ? 1 : 0)}}">
+                        <a:off x="{{(swappedFrame ? 3810000 : 2286000)}}" y="{{(swappedFrame ? 0 : 1524000)}}"/>
+                        <a:ext cx="{{(swappedFrame ? 2032000 : 5080000)}}" cy="{{(swappedFrame ? 5080000 : 2032000)}}"/>
+                    </a:xfrm>
+                    <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
+                </p:spPr>
+                <p:txBody>
+                    <a:bodyPr anchor="t" wrap="square" lIns="0" rIns="0" tIns="0" bIns="0" upright="{{(upright ? 1 : 0)}}"/><a:lstStyle/>
+                    <a:p><a:pPr algn="l"/><a:r><a:rPr sz="4000"><a:latin typeface="Arial"/></a:rPr><a:t>{{label}}</a:t></a:r></a:p>
+                </p:txBody>
+            </p:sp>
+            """;
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = PptxTests.BasicContentTypes(),
@@ -349,19 +390,7 @@ internal static class PptxTypographyTests
             ["ppt/presentation.xml"] = PptxTests.BasicPresentation(),
             ["ppt/slides/slide1.xml"] = $$"""
                 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-                    <p:cSld><p:spTree><p:sp>
-                        <p:spPr>
-                            <a:xfrm rot="{{angle * 60000}}" flipH="{{(flipH ? 1 : 0)}}" flipV="{{(flipV ? 1 : 0)}}">
-                                <a:off x="{{(swappedFrame ? 3810000 : 2286000)}}" y="{{(swappedFrame ? 0 : 1524000)}}"/>
-                                <a:ext cx="{{(swappedFrame ? 2032000 : 5080000)}}" cy="{{(swappedFrame ? 5080000 : 2032000)}}"/>
-                            </a:xfrm>
-                            <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
-                        </p:spPr>
-                        <p:txBody>
-                            <a:bodyPr anchor="t" wrap="square" lIns="0" rIns="0" tIns="0" bIns="0" upright="{{(upright ? 1 : 0)}}"/><a:lstStyle/>
-                            <a:p><a:pPr algn="l"/><a:r><a:rPr sz="4000"><a:latin typeface="Arial"/></a:rPr><a:t>{{label}}</a:t></a:r></a:p>
-                        </p:txBody>
-                    </p:sp></p:spTree></p:cSld>
+                    <p:cSld><p:spTree>{{composeShapes?.Invoke(shape) ?? shape}}</p:spTree></p:cSld>
                 </p:sld>
                 """
         });
@@ -611,25 +640,51 @@ internal static class PptxTypographyTests
         TestAssert.Equal(direct.Content, neutral.Content);
         TestAssert.Equal(direct.Content, translated.Content);
 
+        PdfPage nested = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
+            composeShapes: shape =>
+            {
+                string inner = WrapTypographyShapeInGroup(shape, left, top, shapeWidth, shapeHeight, 5 * 12_700, 8 * 12_700);
+                return WrapTypographyShapeInGroup(inner, left, top, shapeWidth, shapeHeight, -5 * 12_700, -8 * 12_700) + panel;
+            });
+        TestAssert.Equal(direct.Content, nested.Content);
+
         PdfPage scaled = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
             composeShapes: shape => Wrap(shape, 0, 0, shapeWidth * 2));
         TestAssert.Contains("0 -1 1 0", scaled.Content);
+
+        // A unit scale after composition cannot hide two authored non-unit groups.
+        PdfPage inverseScales = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
+            composeShapes: shape =>
+            {
+                string inner = WrapTypographyShapeInGroup(shape, left, top, shapeWidth, shapeHeight, childWidth: shapeWidth * 2);
+                return WrapTypographyShapeInGroup(inner, left, top, shapeWidth, shapeHeight, groupWidth: shapeWidth * 2) + panel;
+            });
+        TestAssert.Contains("0 -1 1 0", inverseScales.Content);
+
+        PdfPage defaultChildSize = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
+            composeShapes: shape => Wrap(shape, 0, 0, shapeWidth).Replace(
+                $"""<a:chExt cx="{shapeWidth}" cy="{shapeHeight}"/>""", "", StringComparison.Ordinal));
+        TestAssert.Contains("0 -1 1 0", defaultChildSize.Content);
 
         static string Wrap(string shape, int dx, int dy, int groupWidth)
         {
             string local = shape.Replace($"""<a:off x="{left}" y="{top}"/>""",
                 $"""<a:off x="{left - dx}" y="{top - dy}"/>""", StringComparison.Ordinal);
-            return $"""
-                <p:grpSp>
-                  <p:grpSpPr><a:xfrm>
-                    <a:off x="{left + dx}" y="{top + dy}"/><a:ext cx="{groupWidth}" cy="{shapeHeight}"/>
-                    <a:chOff x="{left}" y="{top}"/><a:chExt cx="{shapeWidth}" cy="{shapeHeight}"/>
-                  </a:xfrm></p:grpSpPr>
-                  {local}
-                </p:grpSp>{panel}
-                """;
+            return WrapTypographyShapeInGroup(local, left, top, shapeWidth, shapeHeight, dx, dy, groupWidth) + panel;
         }
     }
+
+    private static string WrapTypographyShapeInGroup(string shape, int left, int top, int width, int height,
+        int dx = 0, int dy = 0, int? groupWidth = null, int? childWidth = null) =>
+        $"""
+        <p:grpSp>
+          <p:grpSpPr><a:xfrm>
+            <a:off x="{left + dx}" y="{top + dy}"/><a:ext cx="{groupWidth ?? width}" cy="{height}"/>
+            <a:chOff x="{left}" y="{top}"/><a:chExt cx="{childWidth ?? width}" cy="{height}"/>
+          </a:xfrm></p:grpSpPr>
+          {shape}
+        </p:grpSp>
+        """;
 
     public static void PptxStackedWordArtStartsOneColumnPerFittingParagraph()
     {

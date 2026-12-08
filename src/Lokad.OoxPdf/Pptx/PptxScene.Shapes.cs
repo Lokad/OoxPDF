@@ -108,20 +108,37 @@ internal sealed partial class PptxSceneBuilder
         };
     }
 
-    private static bool IsUntransformedSlideShape(XElement shape, PptxSceneBounds? bounds, bool allowTranslationGroups = false)
+    private static bool IsUntransformedSlideShape(XElement shape, PptxSceneBounds? bounds, bool allowTranslationGroups = false) =>
+        shape.Name == PresentationNamespace + "sp" && !IsPlaceholder(shape) &&
+        IsInSlideShapeTree(shape, allowTranslationGroups) &&
+        bounds is { RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false };
+
+    internal static bool IsInSlideShapeTree(XElement shape, bool allowTranslationGroups = false, bool requireAuthoredGroupExtents = false)
     {
         XElement? tree = shape.Parent;
-        while (allowTranslationGroups && tree?.Name == PresentationNamespace + "grpSp" &&
-            ReadGroupTransform(tree) is
-                { ScaleX: 1d, ScaleY: 1d, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false })
-            tree = tree.Parent;
+        while (allowTranslationGroups && tree?.Name == PresentationNamespace + "grpSp")
+        {
+            var transform = ReadGroupTransform(tree);
+            if (transform is not { ScaleX: 1d, ScaleY: 1d, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false })
+                return false;
 
-        return shape.Name == PresentationNamespace + "sp" &&
-            !IsPlaceholder(shape) &&
-            tree?.Name == PresentationNamespace + "spTree" &&
+            // Some shape paths admit the unscaled default for omitted child
+            // sizes. Text needs to distinguish an authored translation.
+            if (requireAuthoredGroupExtents)
+            {
+                XElement? childExtents = tree.Element(PresentationNamespace + "grpSpPr")?
+                    .Element(DrawingNamespace + "xfrm")?.Element(DrawingNamespace + "chExt");
+                if (childExtents is null || transform.Width <= 0L || transform.Height <= 0L ||
+                    transform.Width != OoxXml.ParseOptionalLong(childExtents, "cx", 0L) ||
+                    transform.Height != OoxXml.ParseOptionalLong(childExtents, "cy", 0L))
+                    return false;
+            }
+            tree = tree.Parent;
+        }
+
+        return tree?.Name == PresentationNamespace + "spTree" &&
             tree.Parent?.Name == PresentationNamespace + "cSld" &&
-            tree.Parent.Parent?.Name == PresentationNamespace + "sld" &&
-            bounds is { RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false };
+            tree.Parent.Parent?.Name == PresentationNamespace + "sld";
     }
 
     internal static bool HasUnsupportedAlpha(XContainer? container, Func<XElement, bool>? includeColor = null,

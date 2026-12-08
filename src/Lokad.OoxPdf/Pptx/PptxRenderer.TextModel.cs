@@ -272,7 +272,9 @@ internal sealed partial class PptxRenderer
             } &&
             (HasAbsentAutofit(bodyProperties) || HasNoAutoFit(bodyProperties)) &&
             shape.Name == PresentationNamespace + "sp" &&
-            shape.Parent?.Name == PresentationNamespace + "spTree" &&
+            (shape.Parent?.Name == PresentationNamespace + "spTree" ||
+                horizontalFlip && PptxSceneBuilder.IsInSlideShapeTree(shape,
+                    allowTranslationGroups: true, requireAuthoredGroupExtents: true)) &&
             shape.Document?.Root?.Name == PresentationNamespace + "sld" &&
             !IsPlaceholder(shape) && !IsTextBox(shape) &&
             OoxXml.ReadDrawingShapePreset(shape.Element(PresentationNamespace + "spPr")) == "rect";
