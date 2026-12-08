@@ -7,6 +7,62 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxHeaderFooterTests
 {
+    public static void DocxFixedCellTextBoxesPaintAtTheirOwnColumnOffsets()
+    {
+        var left = new DocxParagraphDrawingOwner();
+        var right = new DocxParagraphDrawingOwner();
+        var page = new DocxParagraphDrawingOwner();
+        var table = new DocxTable("fixed", [150d, 150d, 150d],
+            [new DocxTableRow([Cell("LEFTANCHOR", left), Cell("RIGHTANCHOR", right), Cell("PAGEANCHOR", page)], null)])
+        {
+            PreferredWidthPoints = 450d,
+            PreferredWidthValue = "9000",
+            PreferredWidthType = "dxa"
+        };
+        var document = DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]) with
+        {
+            PageWidthPoints = 612d,
+            FloatingDrawings = [Box("LEFTBOX", left, "column", 6), Box("RIGHTBOX", right, "column", 6), Box("PAGEBOX", page, "page", 430)]
+        };
+
+        foreach (var (mode, geometry) in new[]
+        {
+            (OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout),
+            (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+        })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            var rendered = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            var labels = PortableRenderingTests.ReadPaintedSourceLabels(rendered,
+                ["LEFTANCHOR", "RIGHTANCHOR", "LEFTBOX", "RIGHTBOX", "PAGEBOX"]);
+            Close(labels[0][0].Origin.X + 6d, labels[2][0].Origin.X);
+            Close(labels[1][0].Origin.X + 6d, labels[3][0].Origin.X);
+            Close(150d, labels[3][0].Origin.X - labels[2][0].Origin.X);
+            Close(labels[2][0].Origin.Y, labels[3][0].Origin.Y);
+            Close(430d, labels[4][0].Origin.X);
+        }
+
+        static DocxTableCell Cell(string text, DocxParagraphDrawingOwner owner) => new(
+            [DocxTests.CreateDocxLayoutParagraph(text, 10d, 12d) with { DrawingOwners = [owner] }],
+            null, null, null, null, [], DocxTableCellMargins.Empty with { LeftPoints = 8d, RightPoints = 8d });
+
+        static DocxFloatingDrawing Box(string text, DocxParagraphDrawingOwner owner, string reference, int offset) =>
+            DocxTests.CreateFloatingTextBoxDrawing([new DocxParagraphElement(DocxTests.CreateDocxLayoutParagraph(text, 10d, 12d))]) with
+            {
+                ParagraphOwner = owner,
+                HasFixedTextBoxFlowClip = true,
+                HorizontalRelativeFromValue = reference,
+                HorizontalOffsetValue = (offset * 12700).ToString(CultureInfo.InvariantCulture),
+                VerticalRelativeFromValue = "paragraph",
+                VerticalOffsetValue = "203200",
+                TextBoxInsetLeftValue = "0",
+                TextBoxInsetRightValue = "0"
+            };
+
+        static void Close(double expected, double observed) => TestAssert.True(Math.Abs(expected - observed) < .004d,
+            $"Expected {expected}pt, observed {observed}pt.");
+    }
+
     public static void DocxParagraphRelativeNoWrapTextBoxUsesMeasuredBeforeSpacing()
     {
         const string owner = "Owner label", box = "Box label", body = "Body label";

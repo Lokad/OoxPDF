@@ -1437,6 +1437,9 @@ internal sealed partial class DocxLayoutEngine
         bool isSquareCellShapeAutoFit = drawing.UsesTextBoxShapeAutoFit && bodyCellAnchor is not null &&
             drawing.SquareWrapSide == "bothsides" && OoxBoolean.IsTrue(drawing.LayoutInCellValue) &&
             (drawing.BehindDocumentValue is null || OoxBoolean.IsOff(drawing.BehindDocumentValue)) && drawing.Image is null;
+        bool isFixedCellTextBox = bodyCellAnchor is not null && simplePosition is null &&
+            drawing is { HasFixedTextBoxFlowClip: true, TextBoxBodyElements.Count: > 0,
+                Image: null, Revisions.Count: 0 } && OoxBoolean.IsTrue(drawing.LayoutInCellValue);
         DocxAnchorReferenceFrame? horizontalReference = ResolveHorizontalReferenceFrame(
             horizontalRelativeFrom, anchorPage, anchorPageIndex,
             textFrame?.ColumnIndex ?? paragraphReferenceBounds?.FirstColumnIndex ?? sourceBlock?.FirstColumnIndex,
@@ -1462,12 +1465,12 @@ internal sealed partial class DocxLayoutEngine
             horizontalReference = new DocxAnchorReferenceFrame(staticCell.X, staticCell.X + staticCell.Width);
         }
         bool usesCellContentEdge = false;
-        if ((isSquareCellShapeAutoFit || useCellContentEdge) &&
+        if ((isSquareCellShapeAutoFit || isFixedCellTextBox || useCellContentEdge) &&
             horizontalRelativeFrom == "column" && string.IsNullOrEmpty(horizontalAlign) &&
             drawing.HorizontalOffsetFraction is null && horizontalAbsoluteOffset is >= 0d &&
             extentWidth is > 0d && bodyCellAnchor is { Cell: { } cell })
         {
-            // A fitting in-cell rectangle takes its column offset from the
+            // A fitting in-cell drawing takes its column offset from the
             // cell content edge, independently of paragraph indent and Y.
             double start = cell.X + cell.ContentPaddingLeft;
             double end = cell.X + cell.Width - cell.ContentPaddingRight;
@@ -1487,7 +1490,7 @@ internal sealed partial class DocxLayoutEngine
             verticalReference = new(squareCell.Y + squareCell.Height - ResolveTableCellTopBorderContentInset(squareCell.Cell, paragraphSpacingScale),
                 squareCell.Y + ResolveSquareCellBottomBorderWidth(squareCell.Cell));
 
-        if (usesCellContentEdge && string.Equals(verticalRelativeFrom, "paragraph", StringComparison.OrdinalIgnoreCase) &&
+        if (usesCellContentEdge && !isFixedCellTextBox && string.Equals(verticalRelativeFrom, "paragraph", StringComparison.OrdinalIgnoreCase) &&
             string.IsNullOrEmpty(verticalAlign) && drawing.VerticalOffsetValue is not null && drawing.VerticalOffsetFraction is null &&
             bodyCellAnchor is { Cell.Cell.VerticalAlignment: DocxTableCellVerticalAlignment.Center,
                 DrawingOnlyAlignmentOffset: double alignment } && alignment > 0d &&
