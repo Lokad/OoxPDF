@@ -1634,7 +1634,7 @@ internal sealed partial class DocxLayoutEngine
                 drawing.ImageRelationshipId,
                 drawing.TextBoxBodyElements,
                 null);
-            return CreateTextBoxStoryLayout(
+            var layout = CreateTextBoxStoryLayout(
                 boxStory,
                 Math.Max(1d, width - insets.Left - insets.Right),
                 contentMeasurer,
@@ -1647,6 +1647,18 @@ internal sealed partial class DocxLayoutEngine
                 hasFixedTextBoxFlowClip: paragraphSpacingScale == 1d && extentHeight is > 0d &&
                     drawing is { HasFixedTextBoxFlowClip: true, Revisions.Count: 0 },
                 openingTopBorder: openingTopBorder);
+            if (drawing.DropCapBaselineOffsetPoints is not { } authoredOffset) return layout;
+            if (paragraphSpacingScale != 1d || extentHeight is not { } capHeight ||
+                layout is not { TextLines: [{ Segments: [var glyph] } line] }) return null;
+
+            // The authored shift moves the glyph inside its exact line slot.
+            // The original run, intrinsic advance and three-line exclusion
+            // retain the same measurement and font ownership.
+            double exactBaseline = -DocxLineMetrics.ResolveBodyBaselineOffset(line.FontSize, capHeight, hasExplicitLineSpacing: true);
+            return layout with
+            {
+                TextLines = [line with { Segments = [glyph with { BaselineOffsetY = exactBaseline + authoredOffset - line.BaselineY }] }]
+            };
         }
 
         DocxWrapExclusionFrame? CreateWrapExclusionFrame()

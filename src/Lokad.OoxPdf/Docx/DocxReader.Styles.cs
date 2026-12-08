@@ -446,8 +446,6 @@ internal sealed partial class DocxReader
         string? strikeValue = (string?)strikeElement?.Attribute(WordprocessingNamespace + "val");
         string? doubleStrikeValue = (string?)doubleStrikeElement?.Attribute(WordprocessingNamespace + "val");
         double? characterSpacingPoints = ReadSignedTwipsElement(properties?.Element(WordprocessingNamespace + "spacing"));
-        string? baselinePosition = (string?)properties?.Element(WordprocessingNamespace + "position")?
-            .Attribute(WordprocessingNamespace + "val");
         string? verticalAlignmentValue = (string?)properties?
             .Element(WordprocessingNamespace + "vertAlign")
             ?.Attribute(WordprocessingNamespace + "val");
@@ -469,12 +467,15 @@ internal sealed partial class DocxReader
         return new DocxResolvedRunProperties(fontSize, color, fontFamily, bold, italic, complexScriptBold, complexScriptItalic, underline, underlineValue, ReadRunFonts(properties), characterSpacingPoints, allCaps, verticalAlignmentValue, strike, strikeValue, doubleStrike, doubleStrikeValue, highlightValue, shadingFill, shadingValue, shadingColor, smallCaps, smallCapsValue, hidden, hiddenValue, underlineColor)
         {
             ComplexScriptFontSize = ReadRunSize(properties?.Element(WordprocessingNamespace + "szCs"), complexScript: true),
-            BaselinePositionPoints = int.TryParse(OoxXml.TrimXmlToken(baselinePosition), NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture, out int halfPoints) ? halfPoints / 2d : null,
+            BaselinePositionPoints = ReadRunBaselinePosition(properties?.Element(WordprocessingNamespace + "position")),
             KerningMinimumHalfPointsValue = properties?.Element(WordprocessingNamespace + "kern") is { } kern
                 ? (string?)kern.Attribute(WordprocessingNamespace + "val") ?? string.Empty : null
         };
     }
+
+    private static double? ReadRunBaselinePosition(XElement? position) =>
+        int.TryParse(OoxXml.TrimXmlToken((string?)position?.Attribute(WordprocessingNamespace + "val")), NumberStyles.AllowLeadingSign,
+            CultureInfo.InvariantCulture, out int halfPoints) ? halfPoints / 2d : null;
 
     private static double? ReadRunSize(XElement? element, bool complexScript = false)
     {

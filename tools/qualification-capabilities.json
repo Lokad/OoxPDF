@@ -19444,6 +19444,7 @@
     "=DocxTopBottomBodyRectangleAtOwnerBottomClearsFollowingParagraph",
     "=DocxForegroundBodyRectangleKeepsItsOwnerAndFollowingLine",
     "=DocxOpeningBodyRectanglesWrapTheSameParagraphTogether",
+    "=DocxDropCapUsesItsAuthoredBaselineAndSharesBodyWrap",
     "=DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap",
     "=DocxBodyTopBottomRuleRestartsOnlyFollowingBeforeSpacing",
     "=DocxGlyphlessAutofitHonorsFixedNoWrapWidthFloors",

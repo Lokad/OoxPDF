@@ -2445,6 +2445,65 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxDropCapUsesItsAuthoredBaselineAndSharesBodyWrap()
+    {
+        const string frame = """<w:framePr w:dropCap="drop" w:lines="3" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/>""";
+        const string square = """<wp:wrapSquare wrapText="bothSides"/>""";
+        const string first = "First cap line";
+        const string second = "Second cap line";
+        const string third = "Third cap line";
+        const string fourth = "Fourth cap line";
+        string pair = OwnerRectangle(24, false, square, width: 120) +
+            OwnerRectangle(24, false, square, width: 120, horizontalOffset: 420);
+        string tail = string.Join(' ', Enumerable.Range(1, 24).Select(number => $"item{number:D2}"));
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var pages = Render(frame, lowering: -14);
+            var page = pages.Single();
+            var cap = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false)
+                .Single(show => show.Text == "A");
+            TestAssert.Equal(36d, cap.Size);
+            var firstLine = FindLabel(pages, first);
+            var secondLine = FindLabel(pages, second);
+            var thirdLine = FindLabel(pages, third);
+            var fourthLine = FindLabel(pages, fourth);
+            TestAssert.Equal(12d, FindLabel(pages, "Before cap").Y - firstLine.Y);
+            TestAssert.True(Math.Abs(thirdLine.Y - cap.Y - 2.2d) <= .001d,
+                "The 36pt cap lowers by the authored seven points inside its frame.");
+            var font = cap.Font.Font;
+            double width = cap.Size * font.GetAdvanceWidth(font.MapCodePoint('A')) / font.UnitsPerEm;
+            TestAssert.True(Math.Abs(firstLine.X - cap.X - width) <= .001d,
+                "The first three lines wrap beside the measured cap advance.");
+            TestAssert.Equal(firstLine.X, secondLine.X);
+            TestAssert.Equal(firstLine.X, thirdLine.X);
+            TestAssert.Equal(cap.X, fourthLine.X);
+            TestAssert.Equal(2, Regex.Matches(page.Content, @"(?m)^[0-9.-]+ [0-9.-]+ 120 24 re f\b").Count);
+
+            var overflowing = Render(frame, lowering: -50);
+            var ordinary = Render("", lowering: -50);
+            TestAssert.Equal(ordinary.Single().Content, overflowing.Single().Content);
+            TestAssert.Equal(36d, firstLine.Y - FindLabel(overflowing, first).Y);
+
+            PdfPage[] Render(string frameProperties, int lowering)
+            {
+                string carrier = $"""
+                    <w:p><w:pPr>{frameProperties}{RectangleOwnerSpacing(36)}</w:pPr>
+                      <w:r><w:rPr><w:sz w:val="72"/><w:position w:val="{lowering}"/></w:rPr><w:t>A</w:t></w:r>
+                    </w:p>
+                    """;
+                string prose = $"""
+                    <w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>
+                      <w:r><w:t>{first}</w:t><w:br/><w:t>{second}</w:t><w:br/><w:t>{third}</w:t><w:br/><w:t>{fourth}</w:t></w:r>
+                    </w:p>{Paragraph("SQUARES", RectangleOwnerSpacing(12))}
+                    <w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>{pair}<w:r><w:t>{tail}</w:t></w:r></w:p>
+                    """;
+                return RenderFrameBody(Paragraph("Before cap", RectangleOwnerSpacing(12)) + carrier + prose,
+                    15840, resolver, mode, geometry);
+            }
+        }
+    }
+
     public static void DocxOpeningBodyRectanglesWrapTheSameParagraphTogether()
     {
         const string square = """<wp:wrapSquare wrapText="bothSides"/>""";

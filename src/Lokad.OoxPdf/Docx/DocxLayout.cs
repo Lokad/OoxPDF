@@ -1079,7 +1079,9 @@ internal sealed partial class DocxLayoutEngine
             int ownerIndex, double minimumWidth)
         {
             double ownerTop = cursorY;
-            if (ResolveBodyWrapBands() is not null ||
+            var existing = ResolveBodyWrapBands();
+            if (existing?.Side?.Any(earlier => earlier.Bottom < ownerTop) == true ||
+                existing?.Vertical?.Any(earlier => earlier.Bottom < ownerTop) == true ||
                 ResolveParagraphWrapBand(first, ownerTop) is not { } band ||
                 ResolveParagraphWrapBand(second, ownerTop) != band || band.Top != ownerTop)
                 return;
@@ -1095,6 +1097,11 @@ internal sealed partial class DocxLayoutEngine
             if (Math.Abs(leftEdge - x) > .000001d || Math.Abs(rightEnd - (x + width)) > .000001d ||
                 rightEdge - leftEnd < minimumWidth) return;
 
+            // The earlier bands end above this cursor. Start a new local
+            // band set without altering the measured bands used by a retry.
+            if (existing is not null)
+                paragraphWrapFrame = (ProjectCurrentPageNumber(), currentSectionStartIndex, page,
+                    new() { ParagraphClearanceTops = existing.ParagraphClearanceTops });
             AddParagraphWrapBand(left, band, ownerTop,
                 new(band.Top, band.Bottom, leftEdge, leftEnd, DocxSideWrapSide.Both, ownerIndex));
             AddParagraphWrapBand(right, band, ownerTop,
@@ -3928,7 +3935,7 @@ internal sealed partial class DocxLayoutEngine
                             DrawableAdvance(line) + textStartOffset + rightInset, canRehomeRectangle);
                         sideBands = ResolveBodyWrapBands()?.Side;
                     }
-                    if (lineIndex == 0 && sideBands is null && canResumeText &&
+                    if (lineIndex == 0 && canResumeText &&
                         lineProfile.Source == DocxLineHeightSource.ExactLineSpacing &&
                         paragraph is { InlineReferences.Count: 0, FieldReferences.Count: 0, Shading: null } &&
                         paragraphWraps?.GetValueOrDefault(elementIndex) is

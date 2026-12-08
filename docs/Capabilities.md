@@ -104,6 +104,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   Eligible fixed text-relative frames reserve their authored height when text
   wraps above and below them. Side-wrapped frames can move with a plain
   following paragraph to the next column on the same page.
+  An explicitly sized single-letter body drop cap wraps adjacent exact-spaced
+  lines when its authored height and measured glyph fit. Other drop caps
+  use ordinary paragraph flow.
   An otherwise supported direct inline rectangle in body text is omitted
   with `DOCX_UNSUPPORTED_INLINE_RECTANGLE_EFFECT` when it has an unsupported
   DrawingML effect list.

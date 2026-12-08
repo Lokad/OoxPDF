@@ -38,7 +38,9 @@ internal sealed partial class DocxReader
             bool pageAutomatic = current is { Drawing.IsAutomaticPageLegacyFrame: true };
             if (current is not null &&
                 block == current.FirstBlock + current.Count + (crossesFramedTable || paragraph.PageBreakBefore ? 1 : 0) &&
-                (pageAutomatic ? ordinaryAnchor : paragraph.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text))))
+                (current.Drawing.DropCapBaselineOffsetPoints is not null
+                    ? ordinaryAnchor && MatchesDropCapOwner(current, paragraph)
+                    : pageAutomatic ? ordinaryAnchor : paragraph.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text))))
                 (frames ??= []).Add(new(current.FirstBlock, current.Count,
                     current.Drawing with { LayoutBlockIndex = block }, current.HasVanishedLeadingMark));
             if (table is not null && ordinaryAnchor && block == table.FirstBlock + table.Count)
@@ -65,7 +67,7 @@ internal sealed partial class DocxReader
                 ignoreHardBreaks: ignoreHardBreaks))
                 pending = current with { LastParagraph = source, Count = current.Count + 1 };
         }
-        else if (ReadLegacyParagraphFrame(frame, border) is { } drawing &&
+        else if (ReadLegacyParagraphFrame(frame, border, ReadDropCap(source, paragraph, frame, border)) is { } drawing &&
             (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null ||
              ReferenceEquals(preceding, precedingLegacyPictureFrame) && drawing.IsAutomaticPageLegacyFrame) &&
             (!drawing.HasIntrinsicLegacyFrameWidth || DocxPlainBodyFrame.IsPlainParagraph(paragraph)) &&
@@ -82,6 +84,35 @@ internal sealed partial class DocxReader
                 ReadOnOff(properties.Element(w + "rPr")?.Element(w + "vanish")) == true;
             pending = new(frame, border, source, block, 1, drawing, vanishedMark);
         }
+    }
+
+    private static bool MatchesDropCapOwner(PendingLegacyParagraphFrame cap, DocxParagraph owner) =>
+        DocxPlainBodyFrame.IsPlainParagraph(owner) && DocxPlainBodyFrame.HasFixedLineFlow(owner) &&
+        owner is { SpacingBeforePoints: 0d, InlineReferences.Count: 0, KeepRules.KeepLines: not true } &&
+        ReadFrameTwips(cap.Properties, "lines") is > 0 and int lines &&
+        OoxUnits.ReadCoordinateEmus(cap.Drawing.ExtentCyValue) is > 0 and long emus &&
+        Math.Abs(OoxUnits.EmuToPoints(emus) - owner.LineSpacingPoints!.Value * lines) <= .000001d;
+
+    private static (int HeightTwips, double BaselineOffset)? ReadDropCap(
+        XElement source, DocxParagraph paragraph, XElement frame, XElement? border)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (ReadToken(frame, "dropCap") != "drop" || border is not null ||
+            ReadToken(frame, "hAnchor") != "text" || ReadToken(frame, "vAnchor") != "text" ||
+            ReadToken(frame, "wrap") != "around" || ReadFrameTwips(frame, "lines") is not > 0 ||
+            frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
+                (attribute.Name.Namespace != w || attribute.Name.LocalName is not ("dropCap" or "lines" or "hAnchor" or "vAnchor" or "wrap"))) ||
+            !DocxPlainBodyFrame.HasFixedLineFlow(paragraph) || paragraph is not
+                { SpacingBeforePoints: 0d, SpacingAfterPoints: 0d, Shading: null, InlineReferences.Count: 0,
+                    Runs: [{ Text.Length: 1, EffectiveProperties.Hidden: false } cap] } || !char.IsLetter(cap.Text[0]) ||
+            source.Element(w + "pPr")?.Element(w + "spacing") is not { } spacing ||
+            ReadFrameTwips(spacing, "line") is not (> 0 and int height) ||
+            source.Elements().Where(child => child.Name != w + "pPr").Take(2).ToArray() is not [var run] ||
+            run.Name != w + "r" || run.Element(w + "rPr") is not { } style ||
+            ReadRunSize(style.Element(w + "sz")) != cap.EffectiveProperties.FontSize ||
+            ReadRunBaselinePosition(style.Element(w + "position")) is not double offset)
+            return null;
+        return (height, offset);
     }
 
     private static PendingLegacyParagraphFrame? ReadLegacyTableFrame(XElement source, DocxTable table, int block, CancellationToken token)
@@ -305,7 +336,8 @@ internal sealed partial class DocxReader
         };
     }
 
-    private static DocxFloatingDrawing? ReadLegacyParagraphFrame(XElement frame, XElement? border)
+    private static DocxFloatingDrawing? ReadLegacyParagraphFrame(XElement frame, XElement? border,
+        (int HeightTwips, double BaselineOffset)? dropCap)
     {
         // Fixed heights use the authored viewport, with the same ink and
         // page-ownership checks as measured frames.
@@ -313,9 +345,9 @@ internal sealed partial class DocxReader
         string? verticalReference = ReadLegacyFrameVerticalReference(frame);
         string? align = ReadToken(frame, "xAlign");
         string? wrap = ReadToken(frame, "wrap");
-        string? heightRule = ReadToken(frame, "hRule");
+        string? heightRule = dropCap is not null ? "exact" : ReadToken(frame, "hRule");
         int? width = ReadFrameTwips(frame, "w");
-        int? height = ReadFrameTwips(frame, "h");
+        int? height = dropCap?.HeightTwips ?? ReadFrameTwips(frame, "h");
         int? x = ReadFrameTwips(frame, "x");
         int? y = ReadFrameTwips(frame, "y");
         int? hSpace = ReadFrameTwips(frame, "hSpace");
@@ -334,7 +366,7 @@ internal sealed partial class DocxReader
             wrap is ("around" or "notBeside") && heightRule == "exact" && align is null && (x is null or 0) && (y is null or >= 0);
         // An omitted width is intrinsic for a direct, unbordered side frame.
         // An explicit zero width retains its existing flow behavior.
-        bool intrinsicWidth = frame.Attribute(WordprocessingNamespace + "w") is null && border is null &&
+        bool intrinsicWidth = dropCap is not null || frame.Attribute(WordprocessingNamespace + "w") is null && border is null &&
             horizontalReference == "margin" && verticalReference == "text" && wrap == "around";
         bool invalidHeight = heightRule == "exact" ? height is not > 0 :
             frame.Attribute(WordprocessingNamespace + "h") is not null &&
@@ -342,7 +374,8 @@ internal sealed partial class DocxReader
         if (frame.HasElements || frame.Value.Length != 0 ||
             frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                 (attribute.Name.Namespace != WordprocessingNamespace || attribute.Name.LocalName is not
-                    ("w" or "h" or "hRule" or "hAnchor" or "vAnchor" or "wrap" or "x" or "xAlign" or "y" or "hSpace" or "vSpace" or "anchorLock"))) ||
+                    ("w" or "h" or "hRule" or "hAnchor" or "vAnchor" or "wrap" or "x" or "xAlign" or "y" or "hSpace" or "vSpace" or "anchorLock") &&
+                 (dropCap is null || attribute.Name.LocalName is not ("dropCap" or "lines")))) ||
             anchorLock is not null && (verticalReference != "page" ||
                 !OoxBoolean.IsTrue(anchorLock.Value) && !OoxBoolean.IsOff(anchorLock.Value)) ||
             (!intrinsicWidth && width is not > 0) ||
@@ -381,7 +414,7 @@ internal sealed partial class DocxReader
             SourceParagraphIndex: null, SourceBlockIndex: null,
             TextBoxInsetLeftValue: inset, TextBoxInsetTopValue: inset, TextBoxInsetRightValue: inset, TextBoxInsetBottomValue: inset,
             TextBoxStrokeWidthEmuValue: strokeEmus.ToString(CultureInfo.InvariantCulture), TextBoxStrokeColorHex: strokeColor)
-        { IsLegacyParagraphFrame = true };
+        { IsLegacyParagraphFrame = true, DropCapBaselineOffsetPoints = dropCap?.BaselineOffset };
     }
 
     private static bool TryReadLegacyFrameOutline(XElement? border, out long strokeEmus, out long paddingEmus, out string? strokeColor)

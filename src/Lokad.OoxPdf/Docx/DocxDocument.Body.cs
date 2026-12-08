@@ -73,12 +73,14 @@ internal sealed record DocxFloatingDrawing(
     public bool IsFixedBodyWrapRectangle { get; init; }
     public bool IsCellSquareWrapRectangle { get; init; }
     public bool IsLegacyParagraphFrame { get; init; }
+    internal double? DropCapBaselineOffsetPoints { get; init; }
     public bool IsVmlBodyTextBox { get; init; }
     public double? LegacyPictureFrameHorizontalSpacePoints { get; init; }
     public bool HasLegacyPictureFrameMark => LegacyPictureFrameHorizontalSpacePoints.HasValue && TextBoxBodyElements.Count != 0;
     public bool IsFixedLegacyParagraphFrame => IsLegacyParagraphFrame && VerticalRelativeFromValue is "page" or "margin";
     public bool HasIntrinsicLegacyFrameWidth => IsLegacyParagraphFrame && ExtentCxValue is null &&
-        WrapKind == DocxFloatingWrapKind.Square && HorizontalRelativeFromValue == "margin" && VerticalRelativeFromValue == "paragraph";
+        WrapKind == DocxFloatingWrapKind.Square && VerticalRelativeFromValue == "paragraph" &&
+        (HorizontalRelativeFromValue == "margin" || DropCapBaselineOffsetPoints is not null);
     public bool IsAutomaticMarginLegacySideFrame => IsLegacyParagraphFrame && WrapKind == DocxFloatingWrapKind.Square &&
         HorizontalRelativeFromValue == "margin" && VerticalRelativeFromValue == "margin" && ExtentCyValue is null;
     public bool IsColumnRelativeLegacyFrame => IsLegacyParagraphFrame &&
