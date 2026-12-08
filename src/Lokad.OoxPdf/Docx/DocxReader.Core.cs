@@ -788,8 +788,9 @@ internal sealed partial class DocxReader
         foreach (XElement run in paragraph.Elements())
         {
             token.ThrowIfCancellationRequested();
-            // Bookmark positions remain in the paragraph source. They take no space between drawings.
-            if (run.Name == w + "pPr" || DocxSourceXml.IsBookmarkMarker(run)) continue;
+            // These markers retain their source positions without separating the drawings.
+            if (run.Name == w + "pPr" || DocxSourceXml.IsBookmarkMarker(run) ||
+                DocxSourceXml.IsNonPrintingMarker(run)) continue;
             if (run.Name != w + "r") yield break;
 
             bool hasPayload = false;

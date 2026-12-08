@@ -2480,16 +2480,28 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(cap.X, fourthLine.X);
             TestAssert.Equal(2, Regex.Matches(page.Content, @"(?m)^[0-9.-]+ [0-9.-]+ 120 24 re f\b").Count);
 
+            foreach (var (start, end) in new[]
+            {
+                ("""<w:proofErr w:type="spellStart"/>""", """<w:proofErr w:type="spellEnd"/>"""),
+                ("""<w:permStart w:id="901" w:edGrp="everyone"/>""", """<w:permEnd w:id="901"/>""")
+            })
+            {
+                var marked = Render(frame, lowering: -14, start, end).Single();
+                TestAssert.Equal(page.Content, marked.Content);
+            }
+
             var overflowing = Render(frame, lowering: -50);
             var ordinary = Render("", lowering: -50);
             TestAssert.Equal(ordinary.Single().Content, overflowing.Single().Content);
             TestAssert.Equal(36d, firstLine.Y - FindLabel(overflowing, first).Y);
 
-            PdfPage[] Render(string frameProperties, int lowering)
+            PdfPage[] Render(string frameProperties, int lowering, string start = "", string end = "")
             {
                 string carrier = $"""
                     <w:p><w:pPr>{frameProperties}{RectangleOwnerSpacing(36)}</w:pPr>
+                      {start}
                       <w:r><w:rPr><w:sz w:val="72"/><w:position w:val="{lowering}"/></w:rPr><w:t>A</w:t></w:r>
+                      {end}
                     </w:p>
                     """;
                 string prose = $"""
@@ -2533,18 +2545,24 @@ internal static class DocxGlyphlessAnchorTests
 
             const string bookmarkStart = """<w:bookmarkStart w:id="913" w:name="BetweenOpeningDrawings"/>""";
             const string bookmarkEnd = """<w:bookmarkEnd w:id="913"/>""";
+            const string proofStart = """<w:proofErr w:type="spellStart"/>""";
+            const string proofEnd = """<w:proofErr w:type="spellEnd"/>""";
+            const string permissionStart = """<w:permStart w:id="901" w:edGrp="everyone"/>""";
+            const string permissionEnd = """<w:permEnd w:id="901"/>""";
             const string runStart = "<w:r>", runEnd = "</w:r>";
             string packed = left.TrimEnd()[..^runEnd.Length] + right[runStart.Length..];
             foreach (string equivalent in new[]
             {
                 left + bookmarkStart + bookmarkEnd + right,
                 left + bookmarkStart + right + bookmarkEnd,
+                left + proofStart + right + proofEnd,
+                left + permissionStart + right + permissionEnd,
                 packed
             })
             {
                 TestAssert.Equal(placed.Content, Render(equivalent).Content);
                 TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != unsupported),
-                    "Bookmark boundaries and equivalent run packing preserve both rectangles.");
+                    "Zero-width boundaries and equivalent run packing preserve both rectangles.");
             }
 
             var ordinary = Render("");

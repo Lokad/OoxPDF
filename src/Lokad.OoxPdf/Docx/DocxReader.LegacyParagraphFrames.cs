@@ -67,14 +67,15 @@ internal sealed partial class DocxReader
                 ignoreHardBreaks: ignoreHardBreaks))
                 pending = current with { LastParagraph = source, Count = current.Count + 1 };
         }
-        else if (ReadLegacyParagraphFrame(frame, border, ReadDropCap(source, paragraph, frame, border)) is { } drawing &&
+        else if (ReadLegacyParagraphFrame(frame, border, ReadDropCap(source, paragraph, frame, border, token)) is { } drawing &&
             (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null ||
              ReferenceEquals(preceding, precedingLegacyPictureFrame) && drawing.IsAutomaticPageLegacyFrame) &&
             (!drawing.HasIntrinsicLegacyFrameWidth || DocxPlainBodyFrame.IsPlainParagraph(paragraph)) &&
             HasOnlyParagraphText(source, token, allowTabs: !drawing.HasIntrinsicLegacyFrameWidth,
                 allowSmartTags: drawing.IsAutomaticPageLegacyFrame,
                 allowLineBreaks: drawing.IsAutomaticMarginLegacySideFrame || drawing.IsColumnRelativeLegacyFrame,
-                ignoreHardBreaks: ignoreHardBreaks))
+                ignoreHardBreaks: ignoreHardBreaks,
+                allowNonPrintingMarkers: drawing.DropCapBaselineOffsetPoints is not null))
         {
             XNamespace w = WordprocessingNamespace;
             bool vanishedMark = drawing.IsAutomaticMarginLegacySideFrame && paragraph.Shading is null &&
@@ -94,7 +95,7 @@ internal sealed partial class DocxReader
         Math.Abs(OoxUnits.EmuToPoints(emus) - owner.LineSpacingPoints!.Value * lines) <= .000001d;
 
     private static (int HeightTwips, double BaselineOffset)? ReadDropCap(
-        XElement source, DocxParagraph paragraph, XElement frame, XElement? border)
+        XElement source, DocxParagraph paragraph, XElement frame, XElement? border, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace;
         if (ReadToken(frame, "dropCap") != "drop" || border is not null ||
@@ -106,9 +107,19 @@ internal sealed partial class DocxReader
                 { SpacingBeforePoints: 0d, SpacingAfterPoints: 0d, Shading: null, InlineReferences.Count: 0,
                     Runs: [{ Text.Length: 1, EffectiveProperties.Hidden: false } cap] } || !char.IsLetter(cap.Text[0]) ||
             source.Element(w + "pPr")?.Element(w + "spacing") is not { } spacing ||
-            ReadFrameTwips(spacing, "line") is not (> 0 and int height) ||
-            source.Elements().Where(child => child.Name != w + "pPr").Take(2).ToArray() is not [var run] ||
-            run.Name != w + "r" || run.Element(w + "rPr") is not { } style ||
+            ReadFrameTwips(spacing, "line") is not (> 0 and int height))
+            return null;
+
+        XElement? run = null;
+        foreach (XElement child in source.Elements())
+        {
+            token.ThrowIfCancellationRequested();
+            if (child.Name == w + "pPr" || DocxSourceXml.IsNonPrintingMarker(child)) continue;
+            if (run is not null || child.Name != w + "r") return null;
+            run = child;
+        }
+
+        if (run?.Element(w + "rPr") is not { } style ||
             ReadRunSize(style.Element(w + "sz")) != cap.EffectiveProperties.FontSize ||
             ReadRunBaselinePosition(style.Element(w + "position")) is not double offset)
             return null;
@@ -188,13 +199,14 @@ internal sealed partial class DocxReader
     }
 
     private static bool HasOnlyParagraphText(XElement source, CancellationToken token, bool allowTabs = true,
-        bool allowSmartTags = false, bool allowLineBreaks = false, bool ignoreHardBreaks = false)
+        bool allowSmartTags = false, bool allowLineBreaks = false, bool ignoreHardBreaks = false,
+        bool allowNonPrintingMarkers = false)
     {
         XNamespace w = WordprocessingNamespace;
         foreach (XElement child in source.Elements())
         {
             token.ThrowIfCancellationRequested();
-            if (child.Name == w + "pPr") continue;
+            if (child.Name == w + "pPr" || allowNonPrintingMarkers && DocxSourceXml.IsNonPrintingMarker(child)) continue;
             if (allowSmartTags && child.Name == w + "smartTag")
             {
                 var pending = new Stack<XElement>();
