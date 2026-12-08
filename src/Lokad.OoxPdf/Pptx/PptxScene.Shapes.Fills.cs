@@ -84,20 +84,24 @@ internal sealed partial class PptxSceneBuilder
     private static bool TryReadLinearShade(XElement gradientFill, bool useDefaultShade, out XElement? linear)
     {
         linear = gradientFill.Element(DrawingNamespace + "lin");
-        return linear is not null || (useDefaultShade && gradientFill.Element(DrawingNamespace + "path") is null);
+        return linear is not null || gradientFill.Element(DrawingNamespace + "path") is null &&
+            (useDefaultShade || HasAuthoredGroupGradientFrame(gradientFill));
     }
+
+    private static bool HasAuthoredGroupGradientFrame(XElement gradientFill) =>
+        gradientFill.Parent is { } properties && properties.Name == PresentationNamespace + "grpSpPr" &&
+        properties.Parent is { } group && group.Name == PresentationNamespace + "grpSp" &&
+        ReferenceEquals(ReadOwnGroupFill(group), gradientFill) &&
+        properties.Element(DrawingNamespace + "xfrm") is { } transform &&
+        transform.Element(DrawingNamespace + "off") is not null &&
+        transform.Element(DrawingNamespace + "ext") is { } extents &&
+        OoxXml.ParseOptionalLong(extents, "cx", 0L) > 0L && OoxXml.ParseOptionalLong(extents, "cy", 0L) > 0L;
 
     internal static bool HasSupportedAuthoredGradientFill(XElement gradientFill, bool useDefaultShade = false)
     {
         XName? ownerName = gradientFill.Parent?.Name;
-        bool isGroupFill = ownerName == PresentationNamespace + "grpSpPr" &&
-            gradientFill.Parent?.Parent is { } group && group.Name == PresentationNamespace + "grpSp" &&
-            ReferenceEquals(ReadOwnGroupFill(group), gradientFill) &&
-            gradientFill.Parent?.Element(DrawingNamespace + "xfrm") is { } transform &&
-            transform.Element(DrawingNamespace + "off") is not null &&
-            transform.Element(DrawingNamespace + "ext") is { } extents &&
-            OoxXml.ParseOptionalLong(extents, "cx", 0L) > 0L && OoxXml.ParseOptionalLong(extents, "cy", 0L) > 0L;
-        if ((ownerName != PresentationNamespace + "spPr" && ownerName != PresentationNamespace + "bgPr" && !isGroupFill) ||
+        if ((ownerName != PresentationNamespace + "spPr" && ownerName != PresentationNamespace + "bgPr" &&
+             !HasAuthoredGroupGradientFrame(gradientFill)) ||
             UsesTitleShading(gradientFill.Parent) ||
             !TryReadLinearShade(gradientFill, useDefaultShade, out _) ||
             gradientFill.Element(DrawingNamespace + "gsLst") is not { } stopList)

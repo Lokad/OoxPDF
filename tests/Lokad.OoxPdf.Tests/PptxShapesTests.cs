@@ -2338,19 +2338,35 @@ internal static partial class PptxShapesTests
         TestAssert.Contains("sh Q 1 0 1 RG 2 w", croppedPaint);
         TestAssert.Contains("216 288 288 90 re S", croppedPaint);
 
+        var horizontal = Render("grpFill", angle: 0);
+        var implicitHorizontal = Render("grpFill", angle: null);
+        TestAssert.Equal(0, horizontal.Diagnostics.Count);
+        TestAssert.Equal(0, implicitHorizontal.Diagnostics.Count);
+        TestAssert.Equal(horizontal.Page.Content, implicitHorizontal.Page.Content);
+        TestAssert.Equal(horizontal.Page.Shadings.Single().Shading.ResourceKey,
+            implicitHorizontal.Page.Shadings.Single().Shading.ResourceKey);
+
         var noFill = Render("noFill");
         TestAssert.Equal(0, noFill.Diagnostics.Count);
         TestAssert.Equal(0, noFill.Page.Shadings.Count);
         TestAssert.Contains("1 0 1 RG 2 w", Compact(noFill.Page));
         TestAssert.Contains("216 198 288 180 re S", Compact(noFill.Page));
 
-        var unsupported = Render("grpFill", mixedAlpha: true);
-        TestAssert.Equal(0, unsupported.Page.Shadings.Count);
-        TestAssert.Equal(noFill.Page.Content, unsupported.Page.Content);
-        TestAssert.Equal(1, unsupported.Diagnostics.Count(item => item.Id == "PPTX_UNSUPPORTED_GRADIENT_FILL"));
+        foreach (var unsupported in new[]
+        {
+            Render("grpFill", mixedAlpha: true),
+            Render("grpFill", mixedAlpha: true, angle: null),
+            Render("grpFill", angle: null, pathShade: true),
+        })
+        {
+            TestAssert.Equal(0, unsupported.Page.Shadings.Count);
+            TestAssert.Equal(noFill.Page.Content, unsupported.Page.Content);
+            TestAssert.Equal(1, unsupported.Diagnostics.Count(item => item.Id == "PPTX_UNSUPPORTED_GRADIENT_FILL"));
+        }
 
         (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(
-            string? inheritedFill = null, bool halfHeight = false, bool mixedAlpha = false) =>
+            string? inheritedFill = null, bool halfHeight = false, bool mixedAlpha = false,
+            int? angle = 5400000, bool pathShade = false) =>
             RenderAuthoredGradientShape(source, editShape: properties =>
             {
                 var shape = properties.Parent!;
@@ -2359,6 +2375,13 @@ internal static partial class PptxShapesTests
                 shape.Element(p + "style")?.Element(a + "fillRef")?.SetAttributeValue("idx", 0);
                 var gradient = properties.Element(a + "gradFill")!;
                 var groupGradient = new XElement(gradient);
+                var linear = groupGradient.Element(a + "lin")!;
+                if (pathShade)
+                    linear.ReplaceWith(new XElement(a + "path", new XAttribute("path", "circle")));
+                else if (angle is { } explicitAngle)
+                    linear.SetAttributeValue("ang", explicitAngle);
+                else
+                    linear.Remove();
                 var transform = properties.Element(a + "xfrm")!;
                 var offset = transform.Element(a + "off")!;
                 var size = transform.Element(a + "ext")!;
