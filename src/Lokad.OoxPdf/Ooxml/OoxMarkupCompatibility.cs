@@ -363,16 +363,24 @@ internal static class OoxMarkupCompatibility
             OoxXml.TryParsePercentage(offset.Value, out _);
     }
 
-    private static bool IsDrawingSvgBlipChoice(XElement choice, XElement? owner, Func<XElement, XElement?> parentOf)
+    private static bool IsOwnedExtensionChoice(XElement choice, XElement? owner, Func<XElement, XElement?> parentOf,
+        XNamespace requiredNamespace)
     {
-        // Only the embedded SVG leaf consumed by the ordinary blip reader is supported.
-        // Match against the owner it will have after the selected branch is unwrapped.
+        if (requiredNamespace != OoxNamespaces.DrawingSvgNamespace && requiredNamespace != OoxNamespaces.Chart2013Namespace)
+            return false;
+
+        // An extension choice must contain one supported element at its projected owner.
         using var elements = choice.Elements().GetEnumerator();
         if (!elements.MoveNext()) return false;
         XElement leaf = elements.Current;
-        return !elements.MoveNext() && !leaf.HasElements &&
-            !string.IsNullOrWhiteSpace((string?)leaf.Attribute(OoxNamespaces.RelationshipsNamespace + "embed")) &&
-            OoxXml.IsOwnedDrawingSvgBlip(leaf, element => ReferenceEquals(element, leaf) ? owner : parentOf(element));
+        if (elements.MoveNext() || leaf.Name.Namespace != requiredNamespace) return false;
+
+        XElement? ProjectedParent(XElement element) => ReferenceEquals(element, leaf) ? owner : parentOf(element);
+        return requiredNamespace == OoxNamespaces.DrawingSvgNamespace
+            ? !leaf.HasElements &&
+                !string.IsNullOrWhiteSpace((string?)leaf.Attribute(OoxNamespaces.RelationshipsNamespace + "embed")) &&
+                OoxXml.IsOwnedDrawingSvgBlip(leaf, ProjectedParent)
+            : OoxXml.IsOwnedChartRangeLabelExtension(leaf, ProjectedParent);
     }
 
     private static bool IsUnderstoodChoice(XElement choice, XElement? owner, Func<XElement, XElement?> parentOf)
@@ -389,7 +397,7 @@ internal static class OoxMarkupCompatibility
             XNamespace? required = choice.GetNamespaceOfPrefix(prefix);
             if (!UnderstoodNamespaces.Contains(required?.NamespaceName ?? string.Empty) &&
                 !(required == OoxNamespaces.Office2010WordDrawingNamespace && IsWordAnchorPercentageChoice(choice, owner, parentOf)) &&
-                !(required == OoxNamespaces.DrawingSvgNamespace && IsDrawingSvgBlipChoice(choice, owner, parentOf)))
+                !(required is not null && IsOwnedExtensionChoice(choice, owner, parentOf, required)))
             {
                 return false;
             }

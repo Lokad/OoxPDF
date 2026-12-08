@@ -129,6 +129,31 @@ internal static partial class OoxMarkupCompatibilityTests
         }
     }
 
+    public static void ChartRangeLabelChoicesRequireExactlyOneOwnedExtension()
+    {
+        XNamespace c = OoxNamespaces.ChartNamespace;
+        XNamespace c15 = OoxNamespaces.Chart2013Namespace;
+        const string ownedUri = "{02D57815-91ED-43CB-92C2-25804820EDAC}";
+        foreach (var (uri, extra, expected) in new (string, string, string?)[]
+                 { (ownedUri, "", "preferred"), (ownedUri, "<c15:futureFeature/>", "fallback"), ("unknown", "", null) })
+        {
+            XDocument document = Load($$"""
+                <c:ser xmlns:c="{{c}}" xmlns:c15="{{c15}}" xmlns:mc="{{Mc}}" mc:Ignorable="c15" mc:MustUnderstand="c15">
+                  <c:extLst><c:ext uri="{{uri}}"><mc:AlternateContent>
+                    <mc:Choice Requires="c15">{{Range("preferred")}}{{extra}}</mc:Choice>
+                    <mc:Fallback>{{Range("fallback")}}</mc:Fallback>
+                  </mc:AlternateContent></c:ext></c:extLst>
+                </c:ser>
+                """);
+            TestAssert.Equal(expected, OoxXml.ReadChartRangeLabelCache(document.Root!)?.Value);
+            TestAssert.True(OoxMarkupCompatibility.HasUnrecognizedMustUnderstand(document),
+                "Selecting an owned chart extension preserves the unsupported namespace diagnostic.");
+        }
+
+        static string Range(string value) =>
+            $"<c15:datalabelsRange><c15:dlblRangeCache><c:pt idx=\"0\"><c:v>{value}</c:v></c:pt></c15:dlblRangeCache></c15:datalabelsRange>";
+    }
+
     public static void IgnorableStaticDocxSvgKeepsFooterVectorPaint()
     {
         const string fixture = "CompositionProbes/composed-static-svg-report";
