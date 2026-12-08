@@ -289,7 +289,7 @@ internal sealed partial class DocxReader
 
         foreach (XElement shape in EnumerateRunOwnedDrawings(run, run.Descendants().Where(IsVmlImageOwner), cancellationToken))
         {
-            DocxInlineImage? image = TryReadInlineVmlArrow(shape, out var arrow, out double width, out double height)
+            DocxInlineImage? image = TryReadInlineVmlArrow(shape, out var arrow, out double width, out double height, cancellationToken)
                 ? new DocxInlineImage(width, height, string.Empty, null, null)
                     { InlineArrow = arrow, Revisions = RevisionList(revision) }
                 : ReadVmlInlineImage(shape, package, relationships, revision);

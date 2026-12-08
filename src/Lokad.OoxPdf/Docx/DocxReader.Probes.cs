@@ -487,7 +487,7 @@ internal sealed partial class DocxReader
         foreach (XElement element in document.Descendants().Where(element => element.Name.Namespace == VmlNamespace))
         {
             token.ThrowIfCancellationRequested();
-            if (IsVisibleDrawingPayload(element) && !IsSupportedVmlElement(element, package, relationships))
+            if (IsVisibleDrawingPayload(element) && !IsSupportedVmlElement(element, package, relationships, token))
             {
                 return true;
             }
@@ -496,10 +496,11 @@ internal sealed partial class DocxReader
         return false;
     }
 
-    private static bool IsSupportedVmlElement(XElement element, OoxPackage package, IReadOnlyDictionary<string, OoxRelationship> relationships)
+    private static bool IsSupportedVmlElement(XElement element, OoxPackage package,
+        IReadOnlyDictionary<string, OoxRelationship> relationships, CancellationToken token)
     {
         return IsSupportedVmlImageElement(element, package, relationships) ||
-            IsSupportedVmlTextBoxElement(element) || IsSupportedVmlArrowElement(element) ||
+            IsSupportedVmlTextBoxElement(element) || IsSupportedVmlArrowElement(element, token) ||
             IsInertVmlDefinitionElement(element);
     }
 

@@ -8,14 +8,15 @@ namespace Lokad.OoxPdf.Docx;
 internal sealed partial class DocxReader
 {
     private static bool TryReadInlineVmlArrow(XElement shape, out DocxInlineArrow arrow,
-        out double width, out double height)
+        out double width, out double height, CancellationToken token)
     {
         arrow = default;
         width = height = 0d;
         XNamespace v = VmlNamespace, w = WordprocessingNamespace;
         if (shape.Name != v + "shape" || shape.HasElements || shape.Parent is not { } pict ||
-            pict.Name != w + "pict" || pict.Parent?.Name != w + "r" || pict.Parent.Parent?.Name != w + "p" ||
-            pict.Parent.Parent.Parent?.Name != w + "body" ||
+            pict.Name != w + "pict" || pict.Parent is not { } run || run.Name != w + "r" ||
+            DocxSourceXml.FindInlineSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
+            paragraph.Parent?.Name != w + "body" ||
             pict.Elements().Take(3).ToArray() is not [var type, var onlyShape] || onlyShape != shape ||
             (string?)shape.Attribute("type") is not { Length: > 1 } reference || !reference.StartsWith('#') ||
             (string?)type.Attribute("id") != reference[1..] || !IsCanonicalVmlArrowType(type) ||
@@ -103,14 +104,14 @@ internal sealed partial class DocxReader
         return true;
     }
 
-    private static bool IsSupportedVmlArrowElement(XElement element)
+    private static bool IsSupportedVmlArrowElement(XElement element, CancellationToken token)
     {
         XNamespace v = VmlNamespace;
-        if (element.Name == v + "shape") return TryReadInlineVmlArrow(element, out _, out _, out _);
+        if (element.Name == v + "shape") return TryReadInlineVmlArrow(element, out _, out _, out _, token);
         // The formulas and edit handles are inert only in a recognized local
         // definition. An unrelated customized VML payload still warns.
         return element.Name.LocalName is "formulas" or "f" or "handles" or "h" &&
             element.Ancestors(v + "shapetype").FirstOrDefault() is { } type &&
-            type.ElementsAfterSelf().FirstOrDefault() is { } shape && TryReadInlineVmlArrow(shape, out _, out _, out _);
+            type.ElementsAfterSelf().FirstOrDefault() is { } shape && TryReadInlineVmlArrow(shape, out _, out _, out _, token);
     }
 }

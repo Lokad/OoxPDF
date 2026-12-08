@@ -5082,6 +5082,17 @@ internal static class DocxGlyphlessAnchorTests
             PdfPage baseline = Paint(expectWarning: false);
             arrowRun.Add(pict);
             PdfPage visible = Paint(expectWarning: false);
+            var wrapper = new XElement(w + "smartTag", new XAttribute(w + "uri", "urn:public-probe"),
+                new XAttribute(w + "element", "arrow"),
+                new XElement(w + "customXml", new XAttribute(w + "uri", "urn:public-probe"),
+                    new XAttribute(w + "element", "arrow")));
+            arrowRun.AddBeforeSelf(wrapper);
+            arrowRun.Remove();
+            wrapper.Element(w + "customXml")!.Add(arrowRun);
+            TestAssert.Equal(visible.Content, Paint(expectWarning: false).Content);
+            arrowRun.Remove();
+            wrapper.ReplaceWith(arrowRun);
+
             XElement formulas = type.Element(v + "formulas")!;
             foreach (XElement owner in new[] { formulas, formulas.Element(v + "f")!, type.Element(v + "handles")! })
             {
