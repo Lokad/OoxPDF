@@ -98,7 +98,7 @@ internal static partial class DocxMathParser
             !p.Elements(WordprocessingNamespace + "rPrChange").Skip(1).Any() &&
             !p.Elements(WordprocessingNamespace + "kern").Skip(1).Any() &&
             p.Elements().All(property => HasKnownControlProperty(property) ||
-                allowKerning && IsValidControlKerning(property)));
+                IsValidControlKerning(property, allowActive: allowKerning)));
 
     private static bool IsValidControlKerning(XElement property, bool allowActive = true) =>
         property.Name == WordprocessingNamespace + "kern" && !property.HasElements &&

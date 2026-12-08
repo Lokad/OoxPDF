@@ -205,7 +205,9 @@ internal static class DocxNativeMathTests
         const string marks = "\u0307\u0308\u20DB\u0302\u030C\u0303\u0306\u0301\u0300\u0305\u033F\u20D7";
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(mathFont: true),
             OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
-        foreach (bool wide in new[] { false, true })
+        string? directPaint = null;
+        foreach (var (wide, kern) in new (bool Wide, string? Kern)[]
+            { (false, null), (false, "0"), (false, "24"), (false, "invalid"), (true, null) })
         {
             var source = DocxInlineCompositionTests.ReadMutation("docx-omml-fraction-after", OoxPdfDocxMarkupMode.Final, false, false,
                 (xml, w, m) =>
@@ -215,24 +217,32 @@ internal static class DocxNativeMathTests
                     XElement Decoration(string kind, string property, string value, string operand) =>
                         new(m + kind, new XElement(m + (kind + "Pr"), new XElement(m + property, new XAttribute(m + "val", value))),
                             new XElement(m + "e", Run(operand)));
+                    XElement overbar = Decoration("bar", "pos", "top", "AB");
+                    if (kern is not null)
+                        overbar.Element(m + "barPr")!.Add(new XElement(m + "ctrlPr", new XElement(w + "rPr",
+                            new XElement(w + "kern", new XAttribute(w + "val", kern)),
+                            new XElement(w + "sz", new XAttribute(w + "val", "24")))));
                     var row = marks.Select((mark, i) => Decoration("acc", "chr", mark.ToString(), wide && i == 0 ? "a+b" : "a"))
-                        .Append(Decoration("bar", "pos", "top", "AB")).Append(Decoration("bar", "pos", "bot", "x"));
+                        .Append(overbar).Append(Decoration("bar", "pos", "bot", "x"));
                     xml.Descendants(m + "oMath").Single().ReplaceNodes(row.SelectMany(decoration => new[] { decoration, Run(" ") }));
                 });
             var equation = source.Paragraphs.SelectMany(p => p.Equations).Single();
-            TestAssert.Equal(!wide, DocxMathLayout.TryGetRuns(equation, default, out var runs));
+            bool supported = !wide && (kern is null or "0");
+            TestAssert.Equal(supported, DocxMathLayout.TryGetRuns(equation, default, out var runs));
             var diagnostics = new List<OoxPdfDiagnostic>();
             var page = renderer.RenderPagesAsync(source, diagnostics.Add, default).ToBlockingEnumerable().Single();
             var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: false, honorActualText: true,
                 fontResourceFilter: name => name.StartsWith("Eq", StringComparison.Ordinal))
                 .Where(g => !string.IsNullOrWhiteSpace(g.Text)).ToArray();
-            if (wide)
+            if (!supported)
             {
                 TestAssert.Equal(0, shows.Length);
                 TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_UNSUPPORTED_EQUATION"),
-                    "A wide accent still takes the complete equation fallback.");
+                    "A wide accent or a nonzero or invalid bar kerning threshold takes the complete equation fallback.");
                 continue;
             }
+            directPaint ??= page.Content;
+            TestAssert.Equal(directPaint, page.Content);
             TestAssert.True(runs.SelectMany(run => run.ControlOwners).OfType<DocxMathDecoration>().Count() == 14,
                 "Each authored accent and rule retains its control owner during glyph discovery.");
             TestAssert.Equal(string.Concat(marks.Select(mark => "𝑎" + mark)) + "𝐴𝐵𝑥", string.Concat(shows.Select(g => g.Text)));
