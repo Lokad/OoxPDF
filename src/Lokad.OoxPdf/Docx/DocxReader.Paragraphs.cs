@@ -448,7 +448,7 @@ internal sealed partial class DocxReader
                 paragraph.Parent?.Name == WordprocessingNamespace + "body" &&
                 ReadAdjacentTextRelativeTablePosition(paragraph) is { } position &&
                 ReadToken(position, "horzAnchor") is (null or "text" or "margin") &&
-                ReadToken(position, "tblpX") is (null or "0" or "1") &&
+                ReadTablePositionOffset(position, "tblpX") is 0 or 1 &&
                 ReadToken(position, "tblpXSpec") is (null or "left"))
             {
                 var rightFromText = position.Attribute(WordprocessingNamespace + "rightFromText");

@@ -439,9 +439,9 @@ internal sealed partial class DocxReader
         // ordinary section-carrier flow.
         return position is not null &&
             ReadToken(position, "vertAnchor") == "text" && position.Attribute(w + "tblpYSpec") is null &&
-            ReadToken(position, "tblpY") is (null or "0" or "1") &&
-            ReadToken(position, "topFromText") is (null or "0") &&
-            ReadToken(position, "bottomFromText") is (null or "0") &&
+            ReadTablePositionOffset(position, "tblpY") is 0 or 1 &&
+            ReadTablePositionOffset(position, "topFromText") == 0 &&
+            ReadTablePositionOffset(position, "bottomFromText") == 0 &&
             HasEffectiveTablePositionForFlowWarning(properties) ? position : null;
     }
 

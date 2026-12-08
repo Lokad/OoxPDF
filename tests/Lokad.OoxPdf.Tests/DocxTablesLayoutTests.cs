@@ -2227,6 +2227,28 @@ internal static class DocxTablesLayoutTests
             TestAssert.Equal(3, Layout(mode, positioned: true, count: 2, leadingTab: true, tableGap: 8000).BreakLines.Length);
             TestAssert.Equal(3, Layout(mode, positioned: true, count: 2, leadingTab: true, clear: false).BreakLines.Length);
 
+            const int shortPageHeight = 4520;
+            var shortPage = Layout(mode, positioned: true, count: 2, leadingTab: true, pageHeight: shortPageHeight);
+            var equivalent = Layout(mode, positioned: true, count: 2, leadingTab: true, pageHeight: shortPageHeight,
+                changePosition: position =>
+                {
+                    position.SetAttributeValue(w + "tblpY", "01");
+                    position.SetAttributeValue(w + "tblpX", "+0");
+                    position.SetAttributeValue(w + "topFromText", "00");
+                    position.SetAttributeValue(w + "bottomFromText", "+0");
+                });
+            TestAssert.Equal(1, shortPage.FollowingPage);
+            TestAssert.Equal(shortPage.FollowingPage, equivalent.FollowingPage);
+            TestAssert.Equal(shortPage.Following, equivalent.Following);
+            TestAssert.Equal(shortPage.BreakLines.Length, equivalent.BreakLines.Length);
+            var differentOffset = Layout(mode, positioned: true, count: 2, leadingTab: true, pageHeight: shortPageHeight,
+                tableOffset: 2);
+            var invalidOffset = Layout(mode, positioned: true, count: 2, leadingTab: true, pageHeight: shortPageHeight,
+                changePosition: position => position.SetAttributeValue(w + "tblpY", "invalid"));
+            TestAssert.Equal(2, differentOffset.FollowingPage);
+            TestAssert.Equal(differentOffset.FollowingPage, invalidOffset.FollowingPage);
+            TestAssert.Equal(differentOffset.Following, invalidOffset.Following);
+
             foreach (string text in new[] { "GREETING", "   " })
             {
                 var opening = Layout(mode, positioned: true, text: text);
@@ -2249,9 +2271,11 @@ internal static class DocxTablesLayoutTests
             }
         }
 
-        (DocxTextLineLayout[] BreakLines, double Following) Layout(OoxPdfDocxMarkupMode mode, bool positioned, bool clear = true, bool spacer = false,
+        (DocxTextLineLayout[] BreakLines, double Following, int FollowingPage) Layout(
+            OoxPdfDocxMarkupMode mode, bool positioned, bool clear = true, bool spacer = false,
             int count = 1, string? text = null, bool trailingClear = false, bool leadingTab = false,
-            bool packed = false, string? leadingText = null, int tableOffset = 1, int tableGap = 0)
+            bool packed = false, string? leadingText = null, int tableOffset = 1, int tableGap = 0,
+            int? pageHeight = null, Action<XElement>? changePosition = null)
         {
             const int tableWidth = 4820;
             var table = WordNestedTablePaginationProbeTable([tableWidth],
@@ -2260,8 +2284,12 @@ internal static class DocxTablesLayoutTests
                     [WordNestedTablePaginationProbeParagraph("TABLE CONTENT", 320)]))
             ]);
             if (positioned)
-                table.Element(w + "tblPr")!.AddFirst(new XElement(w + "tblpPr", new XAttribute(w + "vertAnchor", "text"),
-                    new XAttribute(w + "tblpY", tableOffset), new XAttribute(w + "rightFromText", tableGap)));
+            {
+                var position = new XElement(w + "tblpPr", new XAttribute(w + "vertAnchor", "text"),
+                    new XAttribute(w + "tblpY", tableOffset), new XAttribute(w + "rightFromText", tableGap));
+                changePosition?.Invoke(position);
+                table.Element(w + "tblPr")!.AddFirst(position);
+            }
 
             var paragraph = WordNestedTablePaginationProbeParagraph(null, 320);
             XElement properties = paragraph.Element(w + "pPr")!;
@@ -2290,16 +2318,21 @@ internal static class DocxTablesLayoutTests
                 if (trailingClear) run.AddFirst(content);
                 else run.Add(content);
             }
+            XElement? section = pageHeight is int height ? new XElement(w + "sectPr",
+                new XElement(w + "pgSz", new XAttribute(w + "w", 12240), new XAttribute(w + "h", height)),
+                new XElement(w + "pgMar", new XAttribute(w + "top", 1440), new XAttribute(w + "bottom", 1440),
+                    new XAttribute(w + "left", 1440), new XAttribute(w + "right", 1440))) : null;
             var layout = LayoutWordTablePaginationProbe(new XElement(w + "document", new XElement(w + "body",
                 table, spacer ? WordNestedTablePaginationProbeParagraph(null, 320) : null,
-                paragraph, WordNestedTablePaginationProbeParagraph("FOLLOWING", 320))), mode);
-            var items = layout.Pages.Single().Items;
-            var row = items.OfType<DocxTableRowLayout>().Single();
+                paragraph, WordNestedTablePaginationProbeParagraph("FOLLOWING", 320), section)), mode);
+            var row = layout.Pages[0].Items.OfType<DocxTableRowLayout>().Single();
             TestAssert.Equal("TABLE CONTENT", row.Cells.Single().TextLines.Single().Text);
-            var body = items.OfType<DocxTextLineLayout>().ToArray();
+            var body = layout.Pages.SelectMany((page, index) =>
+                page.Items.OfType<DocxTextLineLayout>().Select(line => (Line: line, Page: index + 1))).ToArray();
             int clearBlock = spacer ? 2 : 1;
-            return (body.Where(line => line.SourceBlockIndex == clearBlock).ToArray(),
-                body.Single(line => line.Text == "FOLLOWING").BaselineY);
+            var following = body.Single(item => item.Line.Text == "FOLLOWING");
+            return (body.Select(item => item.Line).Where(line => line.SourceBlockIndex == clearBlock).ToArray(),
+                following.Line.BaselineY, following.Page);
         }
     }
 
