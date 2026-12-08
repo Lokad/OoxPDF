@@ -2859,7 +2859,18 @@ internal sealed partial class DocxLayoutEngine
 
             double ordinaryWidth = widths.Sum();
             double tableWidth = Math.Max(ordinaryWidth, fullSpanPreference);
-            if (fullSpanMinimum > Math.Min(tableWidth, tableAvailableWidth) + .001d) return null;
+            if (fullSpanMinimum > Math.Min(tableWidth, tableAvailableWidth) + .001d)
+            {
+                // A fitting intrinsic span shares its extra width across equal ordinary tracks.
+                // Keep the saved geometry when the floors or authored preferences compete.
+                if (table.VisualRightToLeft || fullSpanPreference > ordinaryWidth ||
+                    fullSpanMinimum > Math.Min(gridTableWidth, tableAvailableWidth) ||
+                    widths.Any(width => width != widths[0]))
+                    return null;
+
+                Array.Fill(widths, fullSpanMinimum / columnCount);
+                return widths;
+            }
             // An authored whole-table span widens the trailing track while
             // keeping the measured seams between ordinary cells in place.
             widths[^1] += tableWidth - ordinaryWidth;

@@ -849,6 +849,26 @@ internal static class DocxTablesLayoutTests
             }
         }
 
+        string unbreakable = new('X', 24);
+        var equal = new DocxTableRow([Cell("One", 50), Cell("Two", 50)], null);
+        var intrinsic = new DocxTableRow([Cell(unbreakable, 0, span: 2)], null);
+        var rows = Layout(AutomaticTable([100d, 100d], [equal, intrinsic]));
+        TestAssert.True(rows[0].Table.ResolvedColumnWidths.SequenceEqual(new[] { 62d, 62d }),
+            "The complete span shares its measured minimum across the equal ordinary tracks.");
+        TestAssert.Equal(124d, rows[1].Cells.Single().Width);
+        TestAssert.Equal(unbreakable, rows[1].Cells.Single().TextLines.Single().Text.TrimEnd());
+
+        foreach (var fallback in new[]
+        {
+            AutomaticTable([50d, 50d], [equal, intrinsic]),
+            AutomaticTable([100d, 100d], [new DocxTableRow([Cell("One", 40), Cell("Two", 50)], null), intrinsic])
+        })
+        {
+            var ordinary = fallback with { PreferredWidthType = null, PreferredWidthValue = null };
+            TestAssert.True(Layout(fallback)[0].Table.ResolvedColumnWidths.SequenceEqual(Layout(ordinary)[0].Table.ResolvedColumnWidths),
+                "A span beyond the saved extent or competing unequal preferences retain the conservative widths.");
+        }
+
         static DocxTable AutomaticTable(double[] savedGrid, DocxTableRow[] rows) => new("autofit", savedGrid, rows)
         {
             PreferredWidthType = "auto",
