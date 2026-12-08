@@ -927,6 +927,51 @@ internal static partial class DocxHeaderFooterTests
         }
     }
 
+    public static void DocxDirectBodyTextReportsInkEntirelyOutsideThePaper()
+    {
+        const string body = """
+            <w:p>
+              <w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>
+              <w:r><w:rPr><w:rFonts w:ascii="DejaVu Sans" w:hAnsi="DejaVu Sans"/><w:sz w:val="144"/></w:rPr>
+                <w:t>_</w:t></w:r>
+            </w:p>
+            """;
+        const string warningId = "DOCX_CLIPPED_BODY_TEXT";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            foreach (int topMargin in new[] { 15600, 15360, 15200 })
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                string margins = $"""<w:pgMar w:top="{topMargin}" w:right="720" w:bottom="-1" w:left="720" w:header="180" w:footer="360"/>""";
+                PdfPage page = RenderStaticStories("fit", margins, diagnostics.Add, mode: mode, bodyParagraph: body);
+                var show = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false)
+                    .Single(show => show.Text.Trim() == "_");
+                TestAssert.True(show.Y > 0d && show.Y < page.Height, "The underscore baseline must stay on the sheet.");
+                var font = show.Font.Font;
+                TestAssert.True(font.TryGetGlyphBounds(font.MapCodePoint('_'), out var ink) && ink.YMin < ink.YMax,
+                    "The emitted pinned underscore must have measurable ink.");
+                double inkBottom = show.Y + ink.YMin * show.Size / font.UnitsPerEm;
+                double inkTop = show.Y + ink.YMax * show.Size / font.UnitsPerEm;
+                if (topMargin == 15600)
+                {
+                    TestAssert.True(inkTop < 0d, $"All underscore ink must fall below the sheet. Top: {inkTop}.");
+                    var warning = diagnostics.Single(item => item.Id == warningId);
+                    TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+                    TestAssert.Equal("body text", warning.Feature);
+                    TestAssert.Equal("/word/document.xml", warning.PartName);
+                    TestAssert.Equal(1, warning.PageIndex);
+                    TestAssert.Equal(page.Content, RenderStaticStories("fit", margins, null, mode: mode, bodyParagraph: body).Content);
+                }
+                else
+                {
+                    TestAssert.True(topMargin == 15360 ? inkBottom < 0d && inkTop > 0d : inkBottom > 0d,
+                        $"Expected measured partial or fitting ink, got {inkBottom} through {inkTop}.");
+                    TestAssert.True(diagnostics.All(item => item.Id != warningId), "Ink on the sheet must not report whole-glyph clipping.");
+                }
+            }
+        }
+    }
+
     public static void DocxStaticParagraphSectionPropertiesReportEachStoryWithoutChangingPaint()
     {
         const string section = """<w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr>""";
@@ -958,7 +1003,8 @@ internal static partial class DocxHeaderFooterTests
 
     private static PdfPage RenderStaticStories(string suffix, string pageMargins,
         Action<OoxPdfDiagnostic>? diagnostics, int headerRepeats = 1, int footerRepeats = 1,
-        string paragraphProperties = "", OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final, string? footerParagraph = null)
+        string paragraphProperties = "", OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final, string? footerParagraph = null,
+        string bodyParagraph = "<w:p><w:r><w:t>Body text</w:t></w:r></w:p>")
     {
         string header = string.Concat(Enumerable.Repeat($"<w:p>{paragraphProperties}<w:r><w:t>Header {suffix}</w:t></w:r></w:p>", headerRepeats));
         string footer = footerParagraph ??
@@ -995,7 +1041,7 @@ internal static partial class DocxHeaderFooterTests
                 <?xml version="1.0" encoding="UTF-8"?>
                 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
                   <w:body>
-                    <w:p><w:r><w:t>Body text</w:t></w:r></w:p>
+                    {bodyParagraph}
                     <w:sectPr>
                       <w:headerReference w:type="default" r:id="rIdHeader1"/>
                       <w:footerReference w:type="default" r:id="rIdFooter1"/>

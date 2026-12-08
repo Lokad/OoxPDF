@@ -2899,26 +2899,39 @@ internal sealed partial class DocxRenderer
         DocxTableRowLayout? nextRowGeometry = null;
         int bodyTableFragmentEnd = 0;
         double bodyTableFragmentBottom = 0d;
-        bool checkHeaderText = checkStaticText;
-        bool checkFooterText = checkStaticText;
+        bool checkBodyText = diagnosticSink is not null && bodyPartName is not null;
+        bool checkHeaderText = diagnosticSink is not null && checkStaticText;
+        bool checkFooterText = checkHeaderText;
         for (int i = 0; i < items.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if ((checkHeaderText || checkFooterText) && diagnosticSink is not null &&
-                items[i] is DocxTextLineLayout staticLine &&
-                staticLine.Story is { Kind: DocxStoryKind.Header or DocxStoryKind.Footer } story &&
-                (story.Kind == DocxStoryKind.Header ? checkHeaderText : checkFooterText))
+            if (items[i] is DocxTextLineLayout line)
             {
-                var paper = navigation.Viewport;
-                if (RenderTextLine(staticLine, graphics, fontResources, markupContext, pageNumber, pageCount, cancellationToken,
-                    background, checkBelow: paper.Y, checkAbove: paper.Y + paper.Height))
+                var kind = line.Story?.Kind ?? DocxStoryKind.Body;
+                bool checkInk = kind switch
                 {
-                    bool header = story.Kind == DocxStoryKind.Header;
-                    string feature = header ? "header text" : "footer text";
-                    diagnosticSink(new OoxPdfDiagnostic("DOCX_CLIPPED_STATIC_STORY_TEXT", OoxPdfSeverity.Warning,
+                    DocxStoryKind.Body => checkBodyText,
+                    DocxStoryKind.Header => checkHeaderText,
+                    DocxStoryKind.Footer => checkFooterText,
+                    _ => false
+                };
+                var paper = navigation.Viewport;
+                if (RenderTextLine(line, graphics, fontResources, markupContext, pageNumber, pageCount, cancellationToken,
+                    background, checkBelow: checkInk ? paper.Y : null, checkAbove: checkInk ? paper.Y + paper.Height : null))
+                {
+                    bool body = kind == DocxStoryKind.Body;
+                    string feature = kind switch
+                    {
+                        DocxStoryKind.Body => "body text",
+                        DocxStoryKind.Header => "header text",
+                        _ => "footer text"
+                    };
+                    string id = body ? "DOCX_CLIPPED_BODY_TEXT" : "DOCX_CLIPPED_STATIC_STORY_TEXT";
+                    diagnosticSink!(new OoxPdfDiagnostic(id, OoxPdfSeverity.Warning,
                         $"Some {feature} falls entirely outside the PDF page.",
-                        PageIndex: pageNumber.Physical, Feature: feature, Fallback: "Clipped"));
-                    if (header) checkHeaderText = false;
+                        PartName: body ? bodyPartName : null, PageIndex: pageNumber.Physical, Feature: feature, Fallback: "Clipped"));
+                    if (body) checkBodyText = false;
+                    else if (kind == DocxStoryKind.Header) checkHeaderText = false;
                     else checkFooterText = false;
                 }
                 continue;
