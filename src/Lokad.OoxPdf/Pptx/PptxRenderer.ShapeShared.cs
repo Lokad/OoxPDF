@@ -69,13 +69,12 @@ internal sealed partial class PptxRenderer
             // within a plain wrapper that occupies the parent's child frame.
             if (transform is null || properties is null || properties.Elements().Any(child => child != transform) ||
                 properties.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
-                OoxXml.ReadOptionalLong(transform, "rot", transform.Attribute("rot") is null ? 0L : -1L)
-                    is not (0L or 10800000L or -10800000L) ||
                 OoxXml.ReadBool(transform, "flipH") || OoxXml.ReadBool(transform, "flipV") ||
                 !SameCoordinates(transform.Element(DrawingNamespace + "off"), offset, "x", "y") ||
                 !SameCoordinates(transform.Element(childOffsetName), offset, "x", "y") ||
                 !SameCoordinates(transform.Element(DrawingNamespace + "ext"), extent, "cx", "cy") ||
-                !HasUniformScale(extent, transform.Element(childExtentName)))
+                !HasUniformScale(extent, transform.Element(childExtentName)) ||
+                PptxSceneBuilder.ReadTransformRotationDegrees(transform) is not (0d or 180d or -180d))
                 return false;
 
             group = parent;

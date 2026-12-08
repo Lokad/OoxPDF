@@ -61,16 +61,19 @@ internal static class PptxAffineGeometryTests
         TestAssert.True(labeledGroup.Content.Contains(" TJ", StringComparison.Ordinal) ||
             labeledGroup.Content.Contains("> Tj", StringComparison.Ordinal), "Expected the grouped caption to paint.");
         string plainLeaf = AffineLinkRectangle(90, false, 90, 85, 120, 30);
-        string wrapped = ScaleAffineLinkChildren(plainLeaf + sibling,
-            id: 5, offsetX: 0, offsetY: 0, outputWidth: 240);
         string zoomed = ScaleAffineLinkChildren(plainLeaf + sibling,
             id: 5, offsetX: 0, offsetY: 0, outputHeight: 600);
         foreach (int turn in new[] { 0, 90 })
         {
             PdfPage direct = RenderLinkPage(ScaleAffineLinkChildren(plainLeaf + sibling, angle: turn));
-            PdfPage nested = RenderLinkPage(ScaleAffineLinkChildren(wrapped, angle: turn));
-            TestAssert.Equal(direct.Content, nested.Content);
-            TestAssert.Equal(direct.Annotations.Single(), nested.Annotations.Single());
+            foreach (int wrapperTurn in new[] { 0, 360, -360 })
+            {
+                string wrapped = ScaleAffineLinkChildren(plainLeaf + sibling, id: 5, offsetX: 0, offsetY: 0,
+                    outputWidth: 240, angle: wrapperTurn);
+                PdfPage nested = RenderLinkPage(ScaleAffineLinkChildren(wrapped, angle: turn));
+                TestAssert.Equal(direct.Content, nested.Content);
+                TestAssert.Equal(direct.Annotations.Single(), nested.Annotations.Single());
+            }
 
             // A uniform inner 2x and halved outer scales reproduce the direct mapping.
             PdfPage factored = RenderLinkPage(ScaleAffineLinkChildren(zoomed,
@@ -108,7 +111,7 @@ internal static class PptxAffineGeometryTests
             if (outerTurn == 0)
                 AssertFrame(new PdfRectangle(306, 326, 60, 120), direct.Annotations.Single());
 
-            foreach (int halfTurn in new[] { 180, -180 })
+            foreach (int halfTurn in new[] { 180, -180, 540, -540 })
             {
                 string wrapper = ScaleAffineLinkChildren(reversedLeaf + reversedSibling, id: 5,
                     offsetX: 0, offsetY: 0, outputWidth: frameWidth, angle: halfTurn);

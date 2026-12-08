@@ -507,7 +507,7 @@ internal sealed partial class PptxSceneBuilder
         return true;
     }
 
-    private static double ReadTransformRotationDegrees(XElement transform)
+    internal static double ReadTransformRotationDegrees(XElement transform)
     {
         const long unitsPerDegree = 60_000L;
         const long unitsPerTurn = 360L * unitsPerDegree;
