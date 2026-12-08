@@ -3827,8 +3827,10 @@ internal sealed partial class PptxRenderer
                 viewport.Attribute("transform") is not null || viewport.Attribute("style") is not null ||
                 (string?)viewport.Attribute("overflow") != "visible" ||
                 !AtOrigin(viewport.Attribute("x")) || !AtOrigin(viewport.Attribute("y")) ||
-                !TryReadSvgLength(((string?)viewport.Attribute("width")).AsSpan(), out double width) || width != viewWidth ||
-                !TryReadSvgLength(((string?)viewport.Attribute("height")).AsSpan(), out double height) || height != viewHeight)
+                !TryReadSvgViewportLength(viewport, ((string?)viewport.Attribute("width")).AsSpan(), viewWidth,
+                    out double width, allowNestedPercentage: true) || width != viewWidth ||
+                !TryReadSvgViewportLength(viewport, ((string?)viewport.Attribute("height")).AsSpan(), viewHeight,
+                    out double height, allowNestedPercentage: true) || height != viewHeight)
             {
                 return false;
             }

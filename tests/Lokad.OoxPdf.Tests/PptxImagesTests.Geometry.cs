@@ -24,6 +24,8 @@ internal static partial class PptxImagesTests
         TestAssert.Contains("/GS60000F100000S gs\n" + orange + "\n372 225 m\n588 225 l\n588 63 l\n372 63 l\nh\nf", content);
         TestAssert.Equal(0, root.Diagnostics.Count);
         AssertEquivalent(root, Render(rectangle => Viewport(rectangle, explicitOrigin: true)));
+        AssertEquivalent(root, Render(rectangle => Viewport(rectangle, size: "100%")));
+        AssertEquivalent(root, Render(rectangle => Viewport(Viewport(rectangle, size: "100%"), size: "100%")));
         AssertEquivalent(root, Render(rectangle =>
         {
             rectangle.SetAttributeValue("rx", "0%");
@@ -57,13 +59,16 @@ internal static partial class PptxImagesTests
         {
             var narrowerAncestor = Viewport(Viewport(new XElement(rectangle)));
             narrowerAncestor.SetAttributeValue("width", 80);
+            var narrowerPercentage = Viewport(Viewport(new XElement(rectangle), size: "100%"));
+            narrowerPercentage.SetAttributeValue("width", "80%");
+            var fontRelative = Viewport(new XElement(rectangle), size: "1em");
             var translatedViewport = Viewport(new XElement(rectangle));
             translatedViewport.SetAttributeValue("x", 5);
             var transformedViewport = Viewport(new XElement(rectangle));
             transformedViewport.SetAttributeValue("transform", "translate(2 3)");
             var withViewBox = Viewport(rectangle);
             withViewBox.SetAttributeValue("viewBox", "0 0 50 50");
-            return new XElement(svg + "g", narrowerAncestor, translatedViewport, transformedViewport, withViewBox);
+            return new XElement(svg + "g", narrowerAncestor, narrowerPercentage, fontRelative, translatedViewport, transformedViewport, withViewBox);
         });
         TestAssert.DoesNotContain(orange, unresolved.Page.Content);
 
@@ -86,9 +91,9 @@ internal static partial class PptxImagesTests
             return (page, diagnostics);
         }
 
-        XElement Viewport(XElement child, bool explicitOrigin = false)
+        XElement Viewport(XElement child, bool explicitOrigin = false, string size = "100")
         {
-            var viewport = new XElement(svg + "svg", new XAttribute("width", 100), new XAttribute("height", 100),
+            var viewport = new XElement(svg + "svg", new XAttribute("width", size), new XAttribute("height", size),
                 new XAttribute("overflow", "visible"), child);
             if (explicitOrigin)
             {
