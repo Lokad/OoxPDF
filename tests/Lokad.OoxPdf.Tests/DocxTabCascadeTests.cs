@@ -88,19 +88,54 @@ internal static class DocxTabCascadeTests
             paint.Split('\n').Count(operation => operation.AsSpan().TrimEnd().EndsWith("] 0 d", StringComparison.Ordinal));
     }
 
+    public static void DocxPlainTabLeadersPaintWithoutChangingTextOrTabStops()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        foreach (string alignment in new[] { "left", "center", "right", "decimal" })
+        {
+            var renderer = new DocxRenderer(resolver, mode, mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            var plain = Render(null);
+            var plainText = PaintText(plain).ToArray();
+            foreach (string kind in new[] { "hyphen", "middleDot", "underscore" })
+            {
+                var painted = Render(kind);
+                TestAssert.True(plainText.SequenceEqual(PaintText(painted)),
+                    $"The {kind} leader must preserve source text and field origins for a {alignment} stop.");
+                TestAssert.Equal(plain.Annotations.Count, painted.Annotations.Count);
+                string color = kind == "underscore" ? "0.753 0 0 rg" : "0.753 0 0 RG";
+                TestAssert.Contains(color, painted.Content);
+                TestAssert.True(!plain.Content.Contains(color, StringComparison.Ordinal), "Only the leader should use the tab run color.");
+                if (kind == "underscore")
+                    TestAssert.Equal(painted.Content, Render("heavy").Content);
+            }
+            TestAssert.Equal(plain.Content, Render("unknown").Content);
+
+            Lokad.OoxPdf.Pdf.PdfPage Render(string? leader) =>
+                renderer.RenderPagesAsync(Read("style-add", true, mode: mode, firstLeader: leader,
+                    firstTabAlignment: alignment, colorFirstTab: true), null, default).ToBlockingEnumerable().Single();
+        }
+
+        static IEnumerable<(string Text, double Size, double X, double Y)> PaintText(Lokad.OoxPdf.Pdf.PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, true, includeTextTransforms: true)
+                .Select(show => (show.Text, show.Size, show.X, show.Y));
+    }
+
     private static DocxParagraph Owner(DocxDocument document) =>
         DocxBlockTraversal.EnumerateSourceParagraphs(document).Distinct<DocxParagraph>(ReferenceEqualityComparer.Instance)
             .Single(paragraph => paragraph.Runs.Any(run => run.Text.Contains('A')));
 
     private static DocxDocument Read(string kind, bool flattened, string container = "body",
-        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final, bool paintLeader = true)
+        OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final, bool paintLeader = true, string? firstLeader = "dot",
+        string firstTabAlignment = "left", bool colorFirstTab = false)
     {
         const string w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         const string r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         const string rel = "http://schemas.openxmlformats.org/package/2006/relationships";
         string Stop(string position, string alignment = "left", string? leader = null) =>
             $"<w:tab w:pos=\"{position}\" w:val=\"{alignment}\"" + (leader is null || !paintLeader ? "" : $" w:leader=\"{leader}\"") + "/>";
-        string baseline = Stop("01800", leader: "dot") + Stop("3600");
+        string baseline = Stop("01800", firstTabAlignment, firstLeader) + Stop("3600");
         string higher = Stop("5400");
         string expected = baseline + higher;
         if (kind == "logical")
@@ -135,7 +170,9 @@ internal static class DocxTabCascadeTests
             "style-add" or "logical" => "<w:pStyle w:val=\"Derived\"/>",
             _ => "<w:pStyle w:val=\"Base\"/><w:tabs>" + higher + "</w:tabs>"
         };
-        string paragraph = "<w:p><w:pPr>" + properties + "</w:pPr><w:r><w:t>A</w:t><w:tab/><w:t>B</w:t><w:tab/><w:t>C</w:t><w:tab/><w:t>D</w:t></w:r></w:p>";
+        string firstTab = colorFirstTab ? "</w:r><w:r><w:rPr><w:color w:val=\"C00000\"/></w:rPr><w:tab/></w:r><w:r>" : "<w:tab/>";
+        string paragraph = "<w:p><w:pPr>" + properties + "</w:pPr><w:r><w:t>A</w:t>" + firstTab +
+            "<w:t>B</w:t><w:tab/><w:t>C</w:t><w:tab/><w:t>D</w:t></w:r></w:p>";
         string body = container switch
         {
             "cell" => "<w:tbl><w:tblPr><w:tblW w:w=\"9360\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"9360\"/></w:tblGrid><w:tr><w:tc>" + paragraph + "</w:tc></w:tr></w:tbl>",

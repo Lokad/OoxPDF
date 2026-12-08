@@ -219,12 +219,24 @@ internal sealed record DocxTextSegmentLayout(
     DocxTextSegmentRole Role,
     PdfFallbackFontResource? FallbackFace = null)
 {
-    public DocxDottedTabLeader? DottedTabLeader { get; init; }
+    public DocxTabLeader? TabLeader { get; init; }
 }
 
-internal sealed record DocxDottedTabLeader(DocxTextRun Run, double Width)
+internal sealed record DocxTabLeader(DocxTextRun Run, double Width, char Glyph)
 {
-    public DocxDottedTabLeader Scale(double scale) => this with { Width = Width * scale };
+    public static char? ResolveGlyph(string? leader) => leader switch
+    {
+        "dot" => '.',
+        "hyphen" => '-',
+        "underscore" or "heavy" => '_',
+        "middleDot" => '·',
+        _ => null
+    };
+
+    public static DocxTabLeader? Create(string? leader, DocxTextRun run, double width, bool plainText = true) =>
+        width > 0d && ResolveGlyph(leader) is char glyph && (plainText || glyph == '.') ? new(run, width, glyph) : null;
+
+    public DocxTabLeader Scale(double scale) => this with { Width = Width * scale };
 }
 
 internal enum DocxTextSegmentRole
@@ -531,8 +543,8 @@ internal sealed record DocxTextEmissionSegment(
     PdfFallbackFontResource? FallbackFace = null,
     double FontScale = 1d)
 {
-    public DocxDottedTabLeaderPaint? DottedTabLeader { get; init; }
+    public DocxTabLeaderPaint? TabLeader { get; init; }
 }
 
-internal sealed record DocxDottedTabLeaderPaint(
-    DocxDottedTabLeader Leader, OpenTypeFont? Font, double Baseline, RgbColor Color);
+internal sealed record DocxTabLeaderPaint(
+    DocxTabLeader Leader, OpenTypeFont? Font, double Baseline, RgbColor Color);

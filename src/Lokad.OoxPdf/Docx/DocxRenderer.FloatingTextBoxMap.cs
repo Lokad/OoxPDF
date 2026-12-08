@@ -218,7 +218,7 @@ internal sealed partial class DocxRenderer
                     {
                         X = self.PrecompensateX(originX + segment.X),
                         Width = self.ScaleExtent(segment.Width),
-                        DottedTabLeader = segment.DottedTabLeader?.Scale(self.PrintScale),
+                        TabLeader = segment.TabLeader?.Scale(self.PrintScale),
                         BaselineOffsetY = segment.BaselineOffsetY * self.PrintScale
                     })
                     .ToArray()

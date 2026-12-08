@@ -136,9 +136,10 @@ internal sealed partial class DocxLayoutEngine
             var (fieldStart, fieldEnd) = GetAlignedTabFieldBounds(tabStop, fieldWidth, decimalAlignmentWidth);
             int firstSegment = segments.Count;
             AddTextFieldSegments(segments, field.Spans, lineX + fieldStart, fontSize, textMeasurer);
-            if (tabStop.LeaderValue == "dot" && fieldStart > currentWidth && segments.Count > firstSegment)
+            if (segments.Count > firstSegment &&
+                DocxTabLeader.Create(tabStop.LeaderValue, field.TabRun, fieldStart - currentWidth) is { } leader)
             {
-                segments[firstSegment] = segments[firstSegment] with { DottedTabLeader = new(field.TabRun, fieldStart - currentWidth) };
+                segments[firstSegment] = segments[firstSegment] with { TabLeader = leader };
             }
             currentWidth = fieldEnd;
         }
