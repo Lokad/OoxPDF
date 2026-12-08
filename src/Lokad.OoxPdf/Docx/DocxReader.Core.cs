@@ -1191,7 +1191,8 @@ internal sealed partial class DocxReader
             OoxXml.ReadDrawingShapePreset(shape) == "rect" &&
             (anchor is null or "t" || allowVerticalAlignment && anchor is "ctr" or "b") &&
             !OoxXml.ParseOptionalBool(bodyProperties, "anchorCtr") &&
-            bodyProperties.Attribute("horzOverflow") is null && bodyProperties.Attribute("vertOverflow") is null &&
+            OoxXml.TrimXmlToken((string?)bodyProperties.Attribute("horzOverflow")) is (null or "overflow") &&
+            OoxXml.TrimXmlToken((string?)bodyProperties.Attribute("vertOverflow")) is (null or "overflow") &&
             (allowImplicitNoAutofit || bodyProperties.Element(DrawingNamespace + "noAutofit") is not null) &&
             bodyProperties.Element(DrawingNamespace + "spAutoFit") is null &&
             bodyProperties.Element(DrawingNamespace + "normAutofit") is null &&

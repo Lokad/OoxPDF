@@ -462,7 +462,29 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.True(ReadPictureBounds(Paint(0, "normAutofit")).Single().Bounds.Width < 480d,
                 "A textbox with text autofit keeps the fit behavior.");
 
-            PdfPage Paint(int leftIndent, string autofit = "noAutofit", bool softBreak = true)
+            foreach (var (horizontal, vertical) in new (string?, string?)[]
+                     { ("overflow", null), (null, "overflow"), ("overflow", "overflow") })
+            {
+                var defaults = Paint(-200, horizontalOverflow: horizontal, verticalOverflow: vertical);
+                TestAssert.Equal((indentedBounds, indentedClip), ReadPictureBounds(defaults).Single());
+                foreach (string text in new[] { "Before picture.", "After picture." })
+                {
+                    TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(indented, text)
+                            .SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(defaults, text)),
+                        $"Explicit default overflow must preserve the layout of {text}.");
+                }
+            }
+
+            TestAssert.True(ReadPictureBounds(Paint(0, horizontalOverflow: "clip")).Single().Bounds.Width < 480d,
+                "Explicit horizontal clipping keeps the fit behavior.");
+            foreach (string vertical in new[] { "clip", "ellipsis", "invalid" })
+            {
+                TestAssert.True(ReadPictureBounds(Paint(0, verticalOverflow: vertical)).Single().Bounds.Width < 480d,
+                    $"Vertical overflow '{vertical}' keeps the fit behavior.");
+            }
+
+            PdfPage Paint(int leftIndent, string autofit = "noAutofit", bool softBreak = true,
+                string? horizontalOverflow = null, string? verticalOverflow = null)
             {
                 var document = ReadMutation("docx-run-picture-visible", mode, false, false, (xml, w, _) =>
                 {
@@ -488,6 +510,10 @@ internal static partial class DocxInlineCompositionTests
                     if (softBreak) paragraph.Add(PictureCellRun(w, new XElement(w + "br"), drawing));
                     else paragraph.Add(PictureCellRun(w, drawing));
                     MoveIntoFixedTextBox(paragraph, w, wp, a, autofit);
+                    XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+                    var bodyProperties = xml.Descendants(wps + "bodyPr").Single();
+                    bodyProperties.SetAttributeValue("horzOverflow", horizontalOverflow);
+                    bodyProperties.SetAttributeValue("vertOverflow", verticalOverflow);
                 });
                 return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
             }
