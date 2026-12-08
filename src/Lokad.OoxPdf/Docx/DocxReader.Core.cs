@@ -783,7 +783,8 @@ internal sealed partial class DocxReader
             (string?)candidate.Element(wp + "wrapSquare")?.Attribute("wrapText") == "bothSides";
     }
 
-    private static IEnumerable<XElement> EnumerateOpeningBodyDrawingAnchors(XElement paragraph, CancellationToken token)
+    private static IEnumerable<XElement> EnumerateOpeningBodyDrawingAnchors(XElement paragraph, CancellationToken token,
+        bool inlineSdtBoundaries = true)
     {
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
         foreach (XElement run in StoredOpeningItems(paragraph))
@@ -805,7 +806,7 @@ internal sealed partial class DocxReader
 
         IEnumerable<XElement> StoredOpeningItems(XElement owner)
         {
-            foreach (XElement child in DocxSourceXml.StoredChildren(owner, inlineSdtBoundaries: true))
+            foreach (XElement child in DocxSourceXml.StoredChildren(owner, inlineSdtBoundaries))
             {
                 token.ThrowIfCancellationRequested();
                 if ((owner == paragraph && child.Name == w + "pPr") || DocxSourceXml.IsBookmarkMarker(child) ||
@@ -931,9 +932,7 @@ internal sealed partial class DocxReader
             ReferenceEquals(paragraph, owner) && owner.Descendants(wp + "anchor").Take(2).Count() == 1;
 
         bool IsOpeningSideRectangle() =>
-            (run.Parent == owner
-                ? EnumerateOpeningBodyDrawingAnchors(owner, token).FirstOrDefault() == anchor
-                : IsOpeningOwnerRun() && run.Elements().FirstOrDefault(element => element.Name != w + "rPr") == drawing) &&
+            EnumerateOpeningBodyDrawingAnchors(owner, token, inlineSdtBoundaries: false).FirstOrDefault() == anchor &&
             (square || HasFullRectangularContour(anchor, anchor.Element(wp + "wrapTight")));
 
         bool IsOpeningOwnerRun()

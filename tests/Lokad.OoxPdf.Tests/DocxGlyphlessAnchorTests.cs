@@ -2565,6 +2565,9 @@ internal static class DocxGlyphlessAnchorTests
                 left + permissionStart + right + permissionEnd,
                 left + smartTagStart + right + smartTagEnd,
                 left + customStart + right + customEnd,
+                proofStart + smartTagStart + left + smartTagEnd + proofEnd + right,
+                smartTagStart + proofStart + left + proofEnd + smartTagEnd + right,
+                smartTagStart + customStart + permissionStart + left + permissionEnd + customEnd + smartTagEnd + right,
                 smartTagStart + left + bookmarkStart + proofStart + controlStart + right + controlEnd +
                     proofEnd + bookmarkEnd + smartTagEnd,
                 packed
@@ -2591,6 +2594,13 @@ internal static class DocxGlyphlessAnchorTests
             const string shortText = "<w:r><w:t>Short control</w:t></w:r>";
             var single = Render(left, shortText);
             TestAssert.Contains(leftFill, single.Content);
+            string controlWithComment = """
+                <w:sdt><w:sdtPr/><w:commentRangeStart w:id="906"/><w:sdtContent>
+                """ + left + """
+                </w:sdtContent><w:commentRangeEnd w:id="906"/></w:sdt>
+                """;
+            TestAssert.Equal(single.Content, Render(controlWithComment, shortText).Content);
+            TestAssert.Equal(ordinary.Content, Render(controlWithComment + right).Content);
             var unsupportedPeer = Render(left + right.Replace("prst=\"rect\"", "prst=\"ellipse\"", StringComparison.Ordinal), shortText);
             TestAssert.Equal(single.Content, unsupportedPeer.Content);
             var hiddenPeer = Render(left + OwnerRectangle(24, true, square, width: 120, horizontalOffset: 420), shortText);
