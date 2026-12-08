@@ -345,6 +345,19 @@ internal sealed partial class DocxReader
         // Related-story payloads render through their own stories, so probe them too.
         foreach ((string storyPartName, XDocument storyDocument) in LoadProbeStoryDocuments(package, document, relationships, cancellationToken))
         {
+            if (storyDocument.Root is { } story &&
+                (story.Name == WordprocessingNamespace + "hdr" || story.Name == WordprocessingNamespace + "ftr"))
+            {
+                foreach (var paragraph in story.Elements(WordprocessingNamespace + "p"))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (paragraph.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "sectPr") is null) continue;
+                    diagnosticSink(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_STATIC_SECTION_BREAK", OoxPdfSeverity.Warning,
+                        "Paragraph section properties in a header or footer are ignored.", storyPartName,
+                        SlideIndex: null, PageIndex: null, Feature: "header or footer paragraph section properties", Fallback: "Ignored"));
+                    break;
+                }
+            }
             EmitStaticPayloadDiagnostics(storyDocument, storyPartName);
             var storyRelationships = package.GetRelationshipDictionary(storyPartName, cancellationToken);
             EmitDrawingPayloadDiagnostics(storyDocument, storyPartName, storyRelationships);

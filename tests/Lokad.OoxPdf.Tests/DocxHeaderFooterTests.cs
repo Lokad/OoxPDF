@@ -884,11 +884,35 @@ internal static partial class DocxHeaderFooterTests
         }
     }
 
-    private static (string Text, double X, double Y)[] ReadStaticStoryLines(string suffix, string pageMargins = "",
-        Action<OoxPdfDiagnostic>? diagnostics = null, int headerRepeats = 1, int footerRepeats = 1)
+    public static void DocxStaticParagraphSectionPropertiesReportEachStoryWithoutChangingPaint()
     {
-        string header = string.Concat(Enumerable.Repeat($"<w:p><w:r><w:t>Header {suffix}</w:t></w:r></w:p>", headerRepeats));
-        string footer = string.Concat(Enumerable.Repeat($"<w:p><w:r><w:t>Footer {suffix}</w:t></w:r></w:p>", footerRepeats));
+        const string section = """<w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr>""";
+        const string id = "DOCX_UNSUPPORTED_STATIC_SECTION_BREAK";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var plain = ReadStaticStoryLines("keep", diagnostics: diagnostics.Add, headerRepeats: 2, footerRepeats: 2, mode: mode);
+            TestAssert.True(diagnostics.All(item => item.Id != id), "An ordinary header and footer need no section warning.");
+            var authored = ReadStaticStoryLines("keep", diagnostics: diagnostics.Add, headerRepeats: 2, footerRepeats: 2,
+                paragraphProperties: section, mode: mode);
+            TestAssert.True(plain.SequenceEqual(authored), "Story-local section properties must preserve the rendered text and coordinates.");
+            var warnings = diagnostics.Where(item => item.Id == id).ToArray();
+            TestAssert.Equal(2, warnings.Length);
+            foreach (string part in new[] { "/word/header1.xml", "/word/footer1.xml" })
+            {
+                var warning = warnings.Single(item => item.PartName == part);
+                TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+                TestAssert.Equal("Ignored", warning.Fallback);
+            }
+        }
+    }
+
+    private static (string Text, double X, double Y)[] ReadStaticStoryLines(string suffix, string pageMargins = "",
+        Action<OoxPdfDiagnostic>? diagnostics = null, int headerRepeats = 1, int footerRepeats = 1,
+        string paragraphProperties = "", OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final)
+    {
+        string header = string.Concat(Enumerable.Repeat($"<w:p>{paragraphProperties}<w:r><w:t>Header {suffix}</w:t></w:r></w:p>", headerRepeats));
+        string footer = string.Concat(Enumerable.Repeat($"<w:p>{paragraphProperties}<w:r><w:t>Footer {suffix}</w:t></w:r></w:p>", footerRepeats));
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = """
@@ -934,10 +958,9 @@ internal static partial class DocxHeaderFooterTests
         });
 
         using var package = OoxPackage.Open(input, default);
-        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
-        DocxDocument document = new DocxReader().Read(package, null, default, mode);
-        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
-            OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        DocxDocument document = new DocxReader().Read(package, diagnostics, default, mode);
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, mode == OoxPdfDocxMarkupMode.Final
+            ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
         PdfPage page = renderer.RenderPagesAsync(document, diagnostics, default).ToBlockingEnumerable().Single();
         return ReadStaticStoryLines(page);
     }
