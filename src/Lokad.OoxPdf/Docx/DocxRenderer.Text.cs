@@ -75,8 +75,27 @@ internal sealed partial class DocxRenderer
             segment.CompensatePdfCharacterSpacing,
             segment.IsTerminalLineSpace,
             segment.FontScale);
+        var glyphProbe = textClip?.CreateGlyphProbe(resource.Embedded, segment, plan, cancellationToken);
+        Func<bool>? hasStaticInkOutsidePaper = null;
+        if (glyphProbe is null && !segment.IsTerminalLineSpace && (checkBelow.HasValue || checkAbove.HasValue))
+        {
+            var face = resource.Embedded.Font;
+            double scale = face.UnitsPerEm > 0 ? WrittenPoint(plan.PdfFontSize) / face.UnitsPerEm : 0d;
+            double baseline = WrittenPoint(segment.BaselineY);
+            double bottom = checkBelow ?? double.NegativeInfinity;
+            double top = checkAbove ?? double.PositiveInfinity;
+            const double tolerance = .000001d;
+            if (scale > 0d && (baseline + Math.Min(0d, face.Bounds.YMin) * scale < bottom - tolerance ||
+                baseline + Math.Max(0d, face.Bounds.YMax) * scale > top + tolerance))
+            {
+                bool clipped = false;
+                glyphProbe = ObserveGlyphInk(resource.Embedded, segment, plan, cancellationToken, (paint, _, _) => clipped =
+                    paint is { } bounds && (bounds.Y + bounds.Height < bottom - tolerance || bounds.Y > top + tolerance));
+                hasStaticInkOutsidePaper = () => clipped;
+            }
+        }
         DrawRunGlyphText(graphics, resource, segment.Text, segment.X, segment.BaselineY, color, plan, segment.SyntheticItalic,
-            textClip?.CreateGlyphProbe(resource.Embedded, segment, plan, cancellationToken));
+            glyphProbe);
         if (!segment.IsTerminalLineSpace && segment.SyntheticBold)
         {
             graphics.BeginActualText(sourceCodePoint: null);
@@ -116,29 +135,7 @@ internal sealed partial class DocxRenderer
                 graphics);
         }
 
-        bool above = checkAbove is { } upper && segment.BaselineY > upper;
-        if ((above ? checkAbove : checkBelow) is not { } edge ||
-            segment.IsTerminalLineSpace || !above && segment.BaselineY >= edge)
-            return false;
-
-        var embedded = resource.Embedded;
-        OpenTypeFont face = embedded.Font;
-        foreach (Rune rune in segment.Text.EnumerateRunes())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            ushort glyph = face.MapCodePoint(rune.Value);
-            if (glyph == 0 || !embedded.TryGetEncodedCid(glyph, rune.Value, out _) ||
-                !face.TryGetGlyphBounds(glyph, out var bounds) ||
-                bounds.XMin >= bounds.XMax || bounds.YMin >= bounds.YMax)
-                continue;
-            double nearEdgeEm = (double)(above ? bounds.YMin : bounds.YMax) / face.UnitsPerEm;
-            double nearEdge = segment.BaselineY + nearEdgeEm * plan.PdfFontSize;
-            // Both the baseline and the size are rounded in the PDF stream.
-            double rounding = .001d * (1d + Math.Abs(nearEdgeEm));
-            if (above ? nearEdge - rounding > edge : nearEdge + rounding < edge)
-                return true;
-        }
-        return false;
+        return hasStaticInkOutsidePaper?.Invoke() == true;
     }
 
     private static DocxRunFontResource? ResolveFontResource(DocxTextRun run, DocxFontResources fontResources)

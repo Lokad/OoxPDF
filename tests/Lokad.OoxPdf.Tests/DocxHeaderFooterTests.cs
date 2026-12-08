@@ -882,6 +882,49 @@ internal static partial class DocxHeaderFooterTests
             TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
             TestAssert.Equal(1, warning.PageIndex);
         }
+
+        const string footerParagraph = """
+            <w:p>
+              <w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>
+              <w:r><w:rPr><w:rFonts w:ascii="DejaVu Sans" w:hAnsi="DejaVu Sans"/><w:sz w:val="144"/></w:rPr>
+                <w:t>_</w:t></w:r>
+            </w:p>
+            """;
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            foreach (int footerDistance in new[] { 0, 240, 480 })
+            {
+                diagnostics.Clear();
+                string pageMargins =
+                    $"""<w:pgMar w:top="-720" w:right="720" w:bottom="-720" w:left="720" w:header="180" w:footer="{footerDistance}"/>""";
+                PdfPage page = RenderStaticStories("fit", pageMargins, diagnostics.Add, mode: mode,
+                    footerParagraph: footerParagraph);
+                var show = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false)
+                    .Single(show => show.Text.Trim() == "_");
+                TestAssert.True(show.Y > 0d && show.Y < page.Height, "The underscore baseline must stay on the sheet.");
+                var font = show.Font.Font;
+                TestAssert.True(font.TryGetGlyphBounds(font.MapCodePoint('_'), out var ink) && ink.YMin < ink.YMax,
+                    "The emitted pinned underscore must have measurable ink.");
+                double inkBottom = show.Y + ink.YMin * show.Size / font.UnitsPerEm;
+                double inkTop = show.Y + ink.YMax * show.Size / font.UnitsPerEm;
+                if (footerDistance == 0)
+                {
+                    TestAssert.True(inkTop < 0d, "All underscore ink must fall below the sheet.");
+                    var warning = diagnostics.Single(item => item.Id == warningId);
+                    TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+                    TestAssert.Equal("footer text", warning.Feature);
+                    TestAssert.Equal(1, warning.PageIndex);
+                }
+                else
+                {
+                    if (footerDistance == 240)
+                        TestAssert.True(inkBottom < 0d && inkTop > 0d, "The sheet edge must cross the underscore ink.");
+                    else
+                        TestAssert.True(inkBottom > 0d && inkTop < page.Height, "The fitting underscore must be on the sheet.");
+                    TestAssert.True(diagnostics.All(item => item.Id != warningId), "Ink on the sheet must not report whole-glyph clipping.");
+                }
+            }
+        }
     }
 
     public static void DocxStaticParagraphSectionPropertiesReportEachStoryWithoutChangingPaint()
@@ -909,10 +952,17 @@ internal static partial class DocxHeaderFooterTests
 
     private static (string Text, double X, double Y)[] ReadStaticStoryLines(string suffix, string pageMargins = "",
         Action<OoxPdfDiagnostic>? diagnostics = null, int headerRepeats = 1, int footerRepeats = 1,
-        string paragraphProperties = "", OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final)
+        string paragraphProperties = "", OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final) =>
+        ReadStaticStoryLines(RenderStaticStories(suffix, pageMargins, diagnostics, headerRepeats, footerRepeats,
+            paragraphProperties, mode));
+
+    private static PdfPage RenderStaticStories(string suffix, string pageMargins,
+        Action<OoxPdfDiagnostic>? diagnostics, int headerRepeats = 1, int footerRepeats = 1,
+        string paragraphProperties = "", OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final, string? footerParagraph = null)
     {
         string header = string.Concat(Enumerable.Repeat($"<w:p>{paragraphProperties}<w:r><w:t>Header {suffix}</w:t></w:r></w:p>", headerRepeats));
-        string footer = string.Concat(Enumerable.Repeat($"<w:p>{paragraphProperties}<w:r><w:t>Footer {suffix}</w:t></w:r></w:p>", footerRepeats));
+        string footer = footerParagraph ??
+            string.Concat(Enumerable.Repeat($"<w:p>{paragraphProperties}<w:r><w:t>Footer {suffix}</w:t></w:r></w:p>", footerRepeats));
         using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
         {
             ["[Content_Types].xml"] = """
@@ -961,8 +1011,7 @@ internal static partial class DocxHeaderFooterTests
         DocxDocument document = new DocxReader().Read(package, diagnostics, default, mode);
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, mode == OoxPdfDocxMarkupMode.Final
             ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
-        PdfPage page = renderer.RenderPagesAsync(document, diagnostics, default).ToBlockingEnumerable().Single();
-        return ReadStaticStoryLines(page);
+        return renderer.RenderPagesAsync(document, diagnostics, default).ToBlockingEnumerable().Single();
     }
 
     private static (string Text, double X, double Y)[] ReadStaticStoryLines(PdfPage page) =>
