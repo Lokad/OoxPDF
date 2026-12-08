@@ -49,16 +49,38 @@ internal static partial class PublicApiTests
             using var baseline = new MemoryStream();
             using (var ordinary = new MemoryStream(bytes)) OoxPdfConverter.Convert(ordinary, baseline, AsyncInputOptions(kind));
             var pool = new TestMemoryBudget(); var provider = new OwnedTemporaryStorage();
-            using var input = new AsyncInputStream(bytes, seekable: false);
-            using var output = new AsyncEmissionStream();
-            OoxPdfConverter.ConvertAsync(input, output, StorageOptions(pool, provider, kind)).GetAwaiter().GetResult();
+            using var input = new AsyncInputStream(bytes, seekable: false, strictForwardOnly: true) { GateFirstRead = true };
+            var outputGate = new EmissionGate("output");
+            using var output = new AsyncEmissionStream(gate: outputGate, strictForwardOnly: true);
+            Task conversion = OoxPdfConverter.ConvertAsync(input, output, StorageOptions(pool, provider, kind));
+            try
+            {
+                var timeout = TimeSpan.FromSeconds(10);
+                input.Entered.Task.WaitAsync(timeout).GetAwaiter().GetResult();
+                TestAssert.True(!conversion.IsCompleted && output.AsyncWrites == 0,
+                    "Conversion waits for the caller's first short read before writing PDF bytes.");
+                input.Release.TrySetResult();
+                outputGate.Entered.Task.WaitAsync(timeout).GetAwaiter().GetResult();
+                TestAssert.True(!conversion.IsCompleted && outputGate.BorrowedBytes > 0 && output.Bytes().Length == 0,
+                    "Conversion waits for the caller's pending first write before publishing PDF bytes.");
+            }
+            finally
+            {
+                input.Release.TrySetResult();
+                outputGate.Release.TrySetResult();
+                conversion.GetAwaiter().GetResult();
+            }
             var storage = TestAssert.NotNull(provider.Created);
+            TestAssert.True(input.AsyncReads > 1 && input.SyncReads == 0 && input.Seeks == 0 &&
+                output.AsyncWrites > 0 && output.SyncWrites == 0,
+                "Both caller streams are consumed through their forward-only asynchronous protocols.");
             TestAssert.True(output.Bytes().AsSpan().SequenceEqual(baseline.ToArray()), "Host-selected asynchronous backing must not change PDF bytes.");
             TestAssert.True(storage.AsyncWrites > 0 && storage.AsyncReads > 0 && storage.SyncWrites == 0 && storage.SyncReads == 0,
                 "Staging append, backpatching and bounded readback must all use asynchronous I/O.");
             TestAssert.Equal(1, provider.Calls); TestAssert.True(provider.SawBudget, "The provider borrows the conversion budget.");
             TestAssert.Equal(1, storage.AsyncDisposals); TestAssert.Equal(0, storage.SyncDisposals);
             TestAssert.Equal(0, provider.Disposals); TestAssert.Equal(0, output.AsyncDisposals + output.SyncDisposals + input.Disposals);
+            TestAssert.True(input.CanRead && output.CanWrite, "Conversion leaves both caller streams open.");
             TestAssert.Equal(0L, pool.Reserved); TestAssert.Equal(pool.ScopesCreated, pool.ScopesDisposed); TestAssert.Equal(0, pool.CallerDisposals);
             ValidatePdfXref(output.Bytes());
         }
@@ -227,6 +249,7 @@ internal static partial class PublicApiTests
         private MemoryStream? data;
         private readonly IMemoryReservation? reservation;
         private readonly bool ownedStorage;
+        private readonly bool strictForwardOnly;
         private readonly EmissionGate? gate;
         private readonly string? shape, failurePhase;
         private readonly IOException? failure;
@@ -237,9 +260,11 @@ internal static partial class PublicApiTests
         public EmissionGate? CleanupGate;
         public IOException? CleanupFailure;
         public AsyncEmissionStream(bool ownedStorage = false, IMemoryBudget? budget = null, EmissionGate? gate = null,
-            string? shape = null, string? failurePhase = null, IOException? failure = null, Func<long>? observeMemory = null)
+            string? shape = null, string? failurePhase = null, IOException? failure = null, Func<long>? observeMemory = null,
+            bool strictForwardOnly = false)
         {
             this.ownedStorage = ownedStorage; this.gate = gate; this.shape = shape;
+            this.strictForwardOnly = strictForwardOnly;
             this.failurePhase = failurePhase; this.failure = failure; this.observeMemory = observeMemory;
             if (ownedStorage && budget is not null && !budget.TryReserve(OwnedTemporaryStorage.Capacity, out reservation))
                 throw new OoxPdfLimitExceededException("Host refused temporary backing.", OoxPdfLimitKind.MemoryAdmission, OoxPdfLimitScope.Conversion);
@@ -251,11 +276,19 @@ internal static partial class PublicApiTests
         public byte[] Bytes() => TestAssert.NotNull(data).ToArray();
         public override bool CanRead => ownedStorage && shape != "unreadable" && data is not null;
         public override bool CanWrite => shape != "unwritable" && data is not null;
-        public override bool CanSeek => ownedStorage && shape != "unseekable" && data is not null;
-        public override long Length => TestAssert.NotNull(data).Length;
-        public override long Position { get => TestAssert.NotNull(data).Position; set => TestAssert.NotNull(data).Position = value; }
+        public override bool CanSeek => !strictForwardOnly && ownedStorage && shape != "unseekable" && data is not null;
+        public override long Length => strictForwardOnly ? throw new NotSupportedException() : TestAssert.NotNull(data).Length;
+        public override long Position
+        {
+            get => strictForwardOnly ? throw new NotSupportedException() : TestAssert.NotNull(data).Position;
+            set { if (strictForwardOnly) throw new NotSupportedException(); TestAssert.NotNull(data).Position = value; }
+        }
         public override long Seek(long offset, SeekOrigin origin) => CanSeek ? TestAssert.NotNull(data).Seek(offset, origin) : throw new NotSupportedException();
-        public override void SetLength(long value) => TestAssert.NotNull(data).SetLength(value);
+        public override void SetLength(long value)
+        {
+            if (strictForwardOnly) throw new NotSupportedException();
+            TestAssert.NotNull(data).SetLength(value);
+        }
         public override void Flush() => throw new InvalidOperationException("Synchronous storage flush was attempted.");
         public override int Read(byte[] buffer, int offset, int count) { SyncReads++; throw new InvalidOperationException("Synchronous storage read was attempted."); }
         public override int Read(Span<byte> buffer) { SyncReads++; throw new InvalidOperationException("Synchronous storage read was attempted."); }

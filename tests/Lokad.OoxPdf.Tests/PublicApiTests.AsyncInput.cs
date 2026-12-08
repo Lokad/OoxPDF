@@ -180,7 +180,8 @@ internal static partial class PublicApiTests
         return bytes;
     }
 
-    private sealed class AsyncInputStream(byte[] bytes, bool seekable, bool lengthless = false) : Stream
+    private sealed class AsyncInputStream(byte[] bytes, bool seekable, bool lengthless = false,
+        bool strictForwardOnly = false) : Stream
     {
         private readonly MemoryStream data = new(bytes, writable: false);
         private int reads;
@@ -190,11 +191,19 @@ internal static partial class PublicApiTests
         public readonly TaskCompletionSource<CancellationToken> Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public override bool CanRead => data.CanRead;
-        public override bool CanSeek => seekable && data.CanSeek;
+        public override bool CanSeek => !strictForwardOnly && seekable && data.CanSeek;
         public override bool CanWrite => false;
-        public override long Length => lengthless ? throw new NotSupportedException() : data.Length;
-        public override long Position { get => data.Position; set => data.Position = value; }
-        public override long Seek(long offset, SeekOrigin origin) { Seeks++; return seekable ? data.Seek(offset, origin) : throw new NotSupportedException(); }
+        public override long Length => lengthless || strictForwardOnly ? throw new NotSupportedException() : data.Length;
+        public override long Position
+        {
+            get => strictForwardOnly ? throw new NotSupportedException() : data.Position;
+            set { if (strictForwardOnly) throw new NotSupportedException(); data.Position = value; }
+        }
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            Seeks++;
+            return !strictForwardOnly && seekable ? data.Seek(offset, origin) : throw new NotSupportedException();
+        }
         public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
         public override int Read(Span<byte> buffer)
         {
