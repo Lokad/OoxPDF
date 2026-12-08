@@ -26,6 +26,15 @@ internal static partial class PptxImagesTests
         AssertEquivalent(root, Render(rectangle => Viewport(rectangle, explicitOrigin: true)));
         AssertEquivalent(root, Render(rectangle => Viewport(rectangle, size: "100%")));
         AssertEquivalent(root, Render(rectangle => Viewport(Viewport(rectangle, size: "100%"), size: "100%")));
+        foreach (string viewBox in new[] { "0 0 100 100", "0, 0, 100, 100" })
+        {
+            AssertEquivalent(root, Render(rectangle =>
+            {
+                var viewport = Viewport(rectangle, explicitOrigin: true, size: "100%");
+                viewport.SetAttributeValue("viewBox", viewBox);
+                return viewport;
+            }));
+        }
         AssertEquivalent(root, Render(rectangle =>
         {
             rectangle.SetAttributeValue("rx", "0%");
@@ -66,9 +75,14 @@ internal static partial class PptxImagesTests
             translatedViewport.SetAttributeValue("x", 5);
             var transformedViewport = Viewport(new XElement(rectangle));
             transformedViewport.SetAttributeValue("transform", "translate(2 3)");
-            var withViewBox = Viewport(rectangle);
+            var withViewBox = Viewport(new XElement(rectangle));
             withViewBox.SetAttributeValue("viewBox", "0 0 50 50");
-            return new XElement(svg + "g", narrowerAncestor, narrowerPercentage, fontRelative, translatedViewport, transformedViewport, withViewBox);
+            var shiftedViewBox = Viewport(new XElement(rectangle));
+            shiftedViewBox.SetAttributeValue("viewBox", "5 0 100 100");
+            var malformedViewBox = Viewport(rectangle);
+            malformedViewBox.SetAttributeValue("viewBox", "0,, 0 100 100");
+            return new XElement(svg + "g", narrowerAncestor, narrowerPercentage, fontRelative, translatedViewport,
+                transformedViewport, withViewBox, shiftedViewBox, malformedViewBox);
         });
         TestAssert.DoesNotContain(orange, unresolved.Page.Content);
 

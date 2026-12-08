@@ -3823,7 +3823,8 @@ internal sealed partial class PptxRenderer
         foreach (XElement viewport in element.Ancestors())
         {
             if (viewport.Parent is null || viewport.Name.LocalName != "svg") continue;
-            if (viewport.Name.Namespace != element.Name.Namespace || viewport.Attribute("viewBox") is not null ||
+            if (viewport.Name.Namespace != element.Name.Namespace ||
+                !HasIdentityViewBox(viewport.Attribute("viewBox"), viewWidth, viewHeight) ||
                 viewport.Attribute("transform") is not null || viewport.Attribute("style") is not null ||
                 (string?)viewport.Attribute("overflow") != "visible" ||
                 !AtOrigin(viewport.Attribute("x")) || !AtOrigin(viewport.Attribute("y")) ||
@@ -3839,6 +3840,28 @@ internal sealed partial class PptxRenderer
 
         static bool AtOrigin(XAttribute? coordinate) => coordinate is null ||
             TryReadSvgLength(coordinate.Value.AsSpan(), out double length) && length == 0d;
+
+        static bool HasIdentityViewBox(XAttribute? viewBox, double width, double height)
+        {
+            if (viewBox is null) return true;
+
+            const string whitespace = " \t\r\n";
+            ReadOnlySpan<char> source = viewBox.Value.AsSpan().Trim(whitespace);
+            ReadOnlySpan<double> expected = [0d, 0d, width, height];
+            int count = 0, end = 0;
+            foreach (var token in SvgNumberRegex().EnumerateMatches(source))
+            {
+                var separator = source[end..token.Index].Trim(whitespace);
+                if (count == expected.Length || count > 0 && token.Index == end ||
+                    !separator.IsEmpty && (count == 0 || !separator.SequenceEqual(",")) ||
+                    !double.TryParse(source.Slice(token.Index, token.Length), NumberStyles.Float, CultureInfo.InvariantCulture,
+                        out double value) || value != expected[count])
+                    return false;
+                count++;
+                end = token.Index + token.Length;
+            }
+            return count == expected.Length && end == source.Length;
+        }
     }
 
     private static string? ConvertSvgCircleToPathData(XElement element, IReadOnlyDictionary<string, string> style,
