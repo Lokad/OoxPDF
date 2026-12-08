@@ -219,7 +219,7 @@ internal sealed class DocxColumnWrapBands
             foreach (var band in sides)
             {
                 token.ThrowIfCancellationRequested();
-                if (band.AppliesToLine(top, height, sourceBlockIndex) && band.BlocksRange(left, right))
+                if (band.Intersects(top, height, sourceBlockIndex) && band.BlocksRange(left, right))
                     next = Math.Min(next, band.Bottom);
             }
             if (next == top) return top;
@@ -229,10 +229,14 @@ internal sealed class DocxColumnWrapBands
 }
 
 internal readonly record struct DocxSideWrapBand(double Top, double Bottom, double Left, double Right,
-    DocxSideWrapSide Side, int FirstSourceBlockIndex = 0, bool OwnerSoftBreaksUseFollowingInterval = false)
+    DocxSideWrapSide Side, int FirstSourceBlockIndex = 0, bool OwnerSoftBreaksUseFollowingInterval = false,
+    bool WrapsTopTouchingLines = false)
 {
     public bool AppliesToLine(double top, double height, int sourceBlockIndex) =>
-        sourceBlockIndex >= FirstSourceBlockIndex && top > Bottom && top - height < Top;
+        Intersects(top, height, sourceBlockIndex, WrapsTopTouchingLines ? .000001d : 0d);
+
+    public bool Intersects(double top, double height, int sourceBlockIndex, double topTolerance = 0d) =>
+        sourceBlockIndex >= FirstSourceBlockIndex && top > Bottom && top - height < Top + topTolerance;
 
     public bool BlocksRange(double left, double right) => Side switch
     {

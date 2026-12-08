@@ -1899,6 +1899,23 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(FindLabel(ordinary, before), FindLabel(hidden, before));
             TestAssert.Equal(FindLabel(ordinary, before).X, FindLabel(ordinary, following).X);
 
+            const string line = """<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>""";
+            PdfPage[] RenderTopContact(int offset) =>
+                RenderFrameBody(Paragraph("Above", line) + Paragraph("Contact", line) +
+                    Paragraph(ink, frame.Replace("480", offset.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        StringComparison.Ordinal) + line) +
+                    Paragraph("Alongside", line) + Paragraph("Below", line), 15840, resolver, mode, geometry);
+            var contact = RenderTopContact(480);
+            var gap = RenderTopContact(481);
+            var contactLine = FindLabel(contact, "Contact");
+            var gapLine = FindLabel(gap, "Contact");
+            TestAssert.Equal(FindLabel(gap, "Above"), FindLabel(contact, "Above"));
+            TestAssert.Equal(gapLine.X, FindLabel(contact, "Below").X);
+            TestAssert.True(Math.Abs(contactLine.X - gapLine.X - 120.45d) <= .01d &&
+                contactLine.Y == gapLine.Y && contactLine.Page == gapLine.Page,
+                "The line touching the upper edge wraps at the frame's right edge on the same baseline.");
+            TestAssert.Equal(FindLabel(contact, "Alongside").X, contactLine.X);
+
             var respelledText = text.Replace(width, respelledWidth, StringComparison.Ordinal);
             var respelledSecond = Render(Mark(vanish), respelledText);
             var respelledBoth = Render(Mark(vanish).Replace(width, respelledWidth, StringComparison.Ordinal), respelledText);

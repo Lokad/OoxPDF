@@ -1119,8 +1119,10 @@ internal sealed partial class DocxRenderer
                         requested == "largest" && columnRight - rightEdge > x - columnLeft;
                     var wrapSide = requested == "bothsides" ? DocxSideWrapSide.Both :
                         textOnRight ? DocxSideWrapSide.Right : DocxSideWrapSide.Left;
+                    // Word wraps a line whose bottom touches the top of an automatic margin frame.
                     (bands.Side ??= []).Add(new(top, bottom, x, rightEdge, wrapSide, firstSourceBlockIndex,
-                        OwnerSoftBreaksUseFollowingInterval: wrapsOpeningDrawing && usesBothColumnIntervals));
+                        OwnerSoftBreaksUseFollowingInterval: wrapsOpeningDrawing && usesBothColumnIntervals,
+                        WrapsTopTouchingLines: source.IsAutomaticMarginLegacySideFrame));
                 }
                 else
                 {
