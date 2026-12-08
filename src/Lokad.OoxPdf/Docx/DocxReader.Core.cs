@@ -431,7 +431,7 @@ internal sealed partial class DocxReader
                 markupMode,
                 cancellationToken, sourcePartName);
             if ((drawing.IsBodyOwnerWrapRectangle || drawing.IsCellSquareWrapRectangle || drawing.IsHiddenBodyAnchorRectangle ||
-                 drawing.IsHiddenCellAnchorRectangle) &&
+                 drawing.IsHiddenCellAnchorRectangle || drawing.IsCellBackgroundRectangle) &&
                 anchor.Parent is { Parent: { } run } carrier)
             {
                 if (IsHiddenMainStoryDrawingRun(run, styles)) continue;
@@ -632,6 +632,7 @@ internal sealed partial class DocxReader
         RgbColor? bodyFill = ReadBodyWrapFill(anchor, themeColors, cancellationToken, out var bodyRectangleFrame);
         RgbColor? cellFill = ReadCellSquareWrapFill(anchor, themeColors, cancellationToken);
         RgbColor? hiddenCellFill = cellFill is null ? ReadHiddenCellAnchorFill(anchor, themeColors, cancellationToken) : null;
+        RgbColor? cellBackgroundFill = ReadCellBackgroundFill(anchor, themeColors, cancellationToken);
         XElement? backingBlip = ReadTextBoxBackingBlip(textBoxContent);
         string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken, backingBlip);
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
@@ -703,7 +704,8 @@ internal sealed partial class DocxReader
             IsFixedBodyWrapRectangle = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.FixedBody,
             IsCellSquareWrapRectangle = cellFill is not null,
             IsHiddenCellAnchorRectangle = hiddenCellFill is not null,
-            TextBoxBackingFill = (headerFill ?? bodyFill ?? cellFill ?? hiddenCellFill) is { } wrapColor
+            IsCellBackgroundRectangle = cellBackgroundFill is not null,
+            TextBoxBackingFill = (headerFill ?? bodyFill ?? cellFill ?? hiddenCellFill ?? cellBackgroundFill) is { } wrapColor
                 ? (wrapColor, 1d) : ReadTextBoxBacking(textBoxContent, themeColors),
             TextBoxGradientBacking = ReadTextBoxGradientBacking(textBoxContent, themeColors)
         };
@@ -720,7 +722,10 @@ internal sealed partial class DocxReader
     // A direct, untransformed rectangle can share one physical paint path.
     // Header rectangles may carry an empty textbox; body wrapping keeps that
     // payload on its existing textbox path.
-    private enum WrapRectangleFrame { Header, BodyParagraph, BodyParagraphOwner, FixedBody, Cell, HiddenBodyParagraph, HiddenCellParagraph }
+    private enum WrapRectangleFrame
+    {
+        Header, BodyParagraph, BodyParagraphOwner, FixedBody, Cell, HiddenBodyParagraph, HiddenCellParagraph, CellBackground
+    }
 
     private static RgbColor? ReadPageHeaderWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
         CancellationToken token) => ReadPlainWrapFill(anchor, WrapRectangleFrame.Header, themeColors, token);
@@ -730,6 +735,10 @@ internal sealed partial class DocxReader
 
     private static RgbColor? ReadHiddenCellAnchorFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
         CancellationToken token) => ReadPlainWrapFill(anchor, WrapRectangleFrame.HiddenCellParagraph, themeColors, token);
+
+    private static RgbColor? ReadCellBackgroundFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
+        CancellationToken token) => OoxBoolean.IsTrue((string?)anchor.Attribute("behindDoc"))
+            ? ReadPlainWrapFill(anchor, WrapRectangleFrame.CellBackground, themeColors, token) : null;
 
     private static RgbColor? ReadBodyWrapFill(XElement anchor, IReadOnlyDictionary<string, string>? themeColors,
         CancellationToken token, out WrapRectangleFrame frame)
@@ -758,12 +767,13 @@ internal sealed partial class DocxReader
         bool wrapsOwner = frame == WrapRectangleFrame.BodyParagraphOwner;
         bool hiddenOwner = frame is WrapRectangleFrame.HiddenBodyParagraph or WrapRectangleFrame.HiddenCellParagraph;
         bool fixedBody = frame == WrapRectangleFrame.FixedBody;
-        bool cell = frame is WrapRectangleFrame.Cell or WrapRectangleFrame.HiddenCellParagraph;
+        bool cellBackground = frame == WrapRectangleFrame.CellBackground;
+        bool cell = frame is WrapRectangleFrame.Cell or WrapRectangleFrame.HiddenCellParagraph or WrapRectangleFrame.CellBackground;
         if (anchor.Parent is not { } drawing || drawing.Name != w + "drawing" ||
             drawing.Parent is not { } run || run.Name != w + "r") return null;
         var owner = DocxSourceXml.FindInlineSourceOwner(run, token);
         if (owner?.Name != w + "p" || owner.Parent?.Name != w + (cell ? "tc" : body ? "body" : "hdr") ||
-            !IsAbsentOrFalseDrawingFlag(anchor.Attribute("behindDoc")) ||
+            !cellBackground && !IsAbsentOrFalseDrawingFlag(anchor.Attribute("behindDoc")) ||
             !IsAbsentOrFalseDrawingFlag(anchor.Attribute("simplePos")) ||
             !IsAbsentOrFalseDrawingFlag(anchor.Element(wp + "docPr")?.Attribute("hidden"))) return null;
         var horizontal = anchor.Element(wp + "positionH");
@@ -796,6 +806,10 @@ internal sealed partial class DocxReader
                 OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0 &&
                 OoxUnits.ReadCoordinateEmus(vertical!.Element(wp + "posOffset")!.Value) == 0 &&
                 OoxBoolean.IsTrue((string?)anchor.Attribute("layoutInCell")) && IsDirectOpeningCellRectangle(),
+            WrapRectangleFrame.CellBackground => anchor.Element(wp + "wrapNone") is not null &&
+                IsOffset(horizontal, "page") && IsOffset(vertical, "paragraph") &&
+                OoxBoolean.IsTrue((string?)anchor.Attribute("layoutInCell")) && IsDirectBodyCell() &&
+                ReadOnOff(owner.Parent?.Parent?.Element(w + "trPr")?.Element(w + "tblHeader")) != true,
             _ => (IsOffset(horizontal, "page") || IsOffset(horizontal, "margin")) &&
                 (IsOffset(vertical, "page") || IsOffset(vertical, "margin")) && square
         };

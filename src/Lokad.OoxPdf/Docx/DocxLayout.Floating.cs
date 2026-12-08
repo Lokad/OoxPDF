@@ -633,7 +633,8 @@ internal sealed partial class DocxLayoutEngine
 
             // The page owns this no-wrap rectangle, even where it extends
             // below the cell fragment that owns its source paragraph.
-            if (drawing.IsHiddenCellAnchorRectangle && cellAnchor is { HiddenRectangleUsesFollowingLine: true } &&
+            if ((drawing.IsHiddenCellAnchorRectangle && cellAnchor is { HiddenRectangleUsesFollowingLine: true } ||
+                 drawing.IsCellBackgroundRectangle && cellAnchor is not null) &&
                 layouts[i] is { PlacedX: not null, PlacedTop: not null })
                 layouts[i] = layouts[i] with { AdmittedBodyRectangle = true };
 
@@ -1407,6 +1408,12 @@ internal sealed partial class DocxLayoutEngine
             hasCharacterOffset ? textFrame : null,
             drawing.IsHiddenBodyAnchorRectangle && horizontalRelativeFrom == "column"
                 ? anchorPage?.ResolveSourceColumnFrames(drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) : null);
+        if (drawing.IsCellBackgroundRectangle && bodyCellAnchor is { Cell: { } backgroundCell })
+        {
+            // In-cell positioning uses the measured cell edge. No-wrap
+            // background paint can extend across cells to the page edge.
+            horizontalReference = new DocxAnchorReferenceFrame(backgroundCell.X, backgroundCell.X + backgroundCell.Width);
+        }
         if (directStaticCell is { ContentPaddingLeft: 0d } staticCell && anchorPage is not null &&
             drawing.WrapKind == DocxFloatingWrapKind.None && horizontalRelativeFrom == "column" &&
             string.IsNullOrEmpty(horizontalAlign) && drawing.HorizontalOffsetFraction is null &&

@@ -2637,6 +2637,48 @@ internal static class DocxGlyphlessAnchorTests
         static string Label(int number) => $"Line {number:00}";
     }
 
+    public static void DocxDirectCellBackgroundRectanglePaintsBehindItsRow()
+    {
+        const string unsupported = "DOCX_UNSUPPORTED_FLOATING_DRAWING";
+        const string fillPattern = @"(?m)^36 [\d.]+ 612 12 re f\b";
+        string shape = OwnerRectangle(12, false, "<wp:wrapNone/>", width: 612, horizontalReference: "page")
+            .Replace("behindDoc=\"0\"", "behindDoc=\"1\" layoutInCell=\"1\"", StringComparison.Ordinal);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var (baseline, _) = Render("");
+            var (background, warnings) = Render(shape);
+            var fill = Regex.Match(background.Single().Content, fillPattern);
+            TestAssert.True(fill.Success, "The rectangle starts at its measured cell and retains its full page-wide extent.");
+            TestAssert.True(fill.Index < background.Single().Content.IndexOf("\nBT", StringComparison.Ordinal),
+                "The rectangle paints before the row's foreground text.");
+            TestAssert.True(warnings.All(warning => warning.Id != unsupported), "The paintable background is supported.");
+            foreach (string label in new[] { "Caption", "Band owner", "Adjacent cell", "Following body" })
+                TestAssert.Equal(FindLabel(baseline, label), FindLabel(background, label));
+
+            var (outsideCell, fallback) = Render(shape.Replace("layoutInCell=\"1\"", "layoutInCell=\"0\"", StringComparison.Ordinal));
+            TestAssert.Equal(baseline.Single().Content, outsideCell.Single().Content);
+            TestAssert.True(fallback.Any(warning => warning.Id == unsupported), "Other reference frames retain fallback.");
+
+            (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(string drawing)
+            {
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                string table = $"""
+                    <w:tbl><w:tblPr><w:tblW w:w="6400" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+                      <w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+                      </w:tblPr><w:tblGrid><w:gridCol w:w="3200"/><w:gridCol w:w="3200"/></w:tblGrid>
+                      <w:tr><w:tc><w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>
+                        {drawing}<w:r><w:t>Band owner</w:t></w:r>
+                      </w:p></w:tc><w:tc>{Paragraph("Adjacent cell", RectangleOwnerSpacing(12))}</w:tc></w:tr>
+                    </w:tbl>
+                    """;
+                return (RenderFrameBody(Paragraph("Caption", RectangleOwnerSpacing(12)) + table +
+                    Paragraph("Following body", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry,
+                    diagnosticSink: diagnostics.Add), diagnostics);
+            }
+        }
+    }
+
     public static void DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap()
     {
         const string square = """<wp:wrapSquare wrapText="bothSides"/>""";
