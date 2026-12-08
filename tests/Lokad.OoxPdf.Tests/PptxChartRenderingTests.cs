@@ -539,6 +539,25 @@ internal static class PptxChartRenderingTests
         TestAssert.True(!PptxChartPaletteTests.ReadColoredPaints(authored.Content, strokes: true)
             .Contains(new RgbColor(255, 0, 0)), "Automatic labels must not paint the authored red leader stroke.");
 
+        PdfPage defaultSideLabels = Render(cardinalLabels: true);
+        PdfPage inside = Render(position: "inEnd", cardinalLabels: true);
+        PdfPage outside = Render(position: "outEnd", cardinalLabels: true);
+        TestAssert.Equal(defaultSideLabels.Content, inside.Content);
+        TestAssert.Equal("EAST|WEST", PieLabels(outside));
+        TestAssert.True(!PptxChartPaletteTests.ReadColoredPaints(outside.Content, strokes: true)
+            .Contains(new RgbColor(255, 0, 0)), "Automatic outside labels keep the existing leader behavior.");
+        double[] rimX = Regex.Matches(outside.Content, @"(?m)^([\d.]+) [\d.]+ [\d.]+ [\d.]+ ([\d.]+) [\d.]+ c\r?$")
+            .SelectMany(match => new[] { match.Groups[1].Value, match.Groups[2].Value })
+            .Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
+        TestAssert.True(rimX.Length >= 8, "The test reads the two rendered half-circle paths.");
+        var east = PortableRenderingTests.ReadPaintedSourceLabel(outside, "EAST", fontPrefix: "CP");
+        var west = PortableRenderingTests.ReadPaintedSourceLabel(outside, "WEST", fontPrefix: "CP");
+        TestAssert.Equal(4, east.Count);
+        TestAssert.Equal(4, west.Count);
+        TestAssert.True(east.All(glyph => glyph.Ink.X > rimX.Max()) &&
+            west.All(glyph => glyph.Ink.X + glyph.Ink.Width < rimX.Min()),
+            "The complete black label ink stays outside both halves of the pie.");
+
         PdfPage oneLabel = Render(pointOverride: """<c:dLbl><c:idx val="0"/><c:delete val="1"/></c:dLbl>""");
         TestAssert.Equal("70", PieLabels(oneLabel));
 
@@ -559,18 +578,26 @@ internal static class PptxChartRenderingTests
             usePageCoordinates: false, honorActualText: false,
             fontResourceFilter: name => name.StartsWith("CP", StringComparison.Ordinal)).Select(show => show.Text));
 
-        static PdfPage Render(bool showValue = true, string pointOverride = "", string siblingShapes = "")
+        static PdfPage Render(bool showValue = true, string pointOverride = "", string siblingShapes = "",
+            string? position = null, bool cardinalLabels = false)
         {
+            string positionElement = position is null ? string.Empty : $"<c:dLblPos val=\"{position}\"/>";
             string chart = $$"""
                 <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
                               xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
                   <c:chart><c:plotArea><c:pieChart>
                     <c:ser>
-                      <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>30</c:v></c:pt><c:pt idx="1"><c:v>70</c:v></c:pt></c:numLit></c:val>
+                      {{(cardinalLabels ? """
+                          <c:dPt><c:idx val="0"/><c:spPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill></c:spPr></c:dPt>
+                          <c:dPt><c:idx val="1"/><c:spPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill></c:spPr></c:dPt>
+                          <c:cat><c:strLit><c:ptCount val="2"/><c:pt idx="0"><c:v>EAST</c:v></c:pt><c:pt idx="1"><c:v>WEST</c:v></c:pt></c:strLit></c:cat>
+                          """ : "")}}
+                      <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>{{(cardinalLabels ? 50 : 30)}}</c:v></c:pt><c:pt idx="1"><c:v>{{(cardinalLabels ? 50 : 70)}}</c:v></c:pt></c:numLit></c:val>
                       <c:dLbls>
                         {{pointOverride}}
-                        <c:showLegendKey val="0"/><c:showVal val="{{(showValue ? 1 : 0)}}"/>
-                        <c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/>
+                        {{positionElement}}
+                        <c:showLegendKey val="0"/><c:showVal val="{{(showValue && !cardinalLabels ? 1 : 0)}}"/>
+                        <c:showCatName val="{{(cardinalLabels ? 1 : 0)}}"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/>
                         <c:showLeaderLines val="1"/><c:leaderLines><c:spPr><a:ln w="28575"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr></c:leaderLines>
                       </c:dLbls>
                     </c:ser>

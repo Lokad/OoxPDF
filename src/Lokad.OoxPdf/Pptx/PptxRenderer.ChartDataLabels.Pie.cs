@@ -9,7 +9,7 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
-    private static async ValueTask RenderPieDataLabelsAsync(PptxTheme theme, PptxColorMap colorMap, PdfGraphicsBuilder graphics, ChartColorPalette chartPalette, ChartPolarLayout layout, ChartPlotBox placementBox, IReadOnlyList<ChartIndexedPieSlice> slices, double total, IReadOnlyDictionary<int, ChartSeriesFill> pointFills, IReadOnlyDictionary<int, double> pointExplosions, double holeSize, double firstSliceAngle, string? valueFormatCode, ChartDataLabelOptions labelOptions, ChartIndexedTextVector categoryLabels, IReadOnlyList<string> seriesNames, PresentationFontResolver? fontResolver, List<PdfFontResource> chartFonts, PptxRenderContext context, PptxSceneChart? chart, List<PdfLinkAnnotation> linkAnnotations, HashSet<string> reportedHyperlinkIds, Action<OoxPdfDiagnostic>? diagnosticSink = null)
+    private static async ValueTask RenderPieDataLabelsAsync(PptxTheme theme, PptxColorMap colorMap, PdfGraphicsBuilder graphics, ChartColorPalette chartPalette, ChartPolarLayout layout, ChartPlotBox placementBox, IReadOnlyList<ChartIndexedPieSlice> slices, double total, IReadOnlyDictionary<int, ChartSeriesFill> pointFills, IReadOnlyDictionary<int, double> pointExplosions, double holeSize, double firstSliceAngle, string? valueFormatCode, ChartDataLabelOptions labelOptions, ChartIndexedTextVector categoryLabels, IReadOnlyList<string> seriesNames, PresentationFontResolver? fontResolver, List<PdfFontResource> chartFonts, PptxRenderContext context, PptxSceneChart? chart, List<PdfLinkAnnotation> linkAnnotations, HashSet<string> reportedHyperlinkIds, Action<OoxPdfDiagnostic>? diagnosticSink = null, ChartFrameBox? outsidePieFrame = null)
     {
         if (!labelOptions.HasVisibleText || total <= 0d)
         {
@@ -147,6 +147,7 @@ internal sealed partial class PptxRenderer
                 double pieUnwrappedWidth = 0d;
                 int pieManualLineCount = 1;
                 bool pieIsFactorManual = TryGetPieManualLeaderFactorX(effectiveOptions.Layout, out _);
+                bool outsideEndPlaced = false;
                 if (pieIsFactorManual)
                 {
                     double pieCircleGap = geometry.Radius * PptxChartMetricRules.PieManualLabelCircleGapRadiusFactor;
@@ -170,6 +171,17 @@ internal sealed partial class PptxRenderer
                 else
                 {
                     labelBox = new ChartLayoutBox(labelX, labelY, labelWidth, labelHeight);
+                    if (outsidePieFrame is { } frame && layout.ExplosionReserve == 0d &&
+                        effectiveOptions.PositionKind == PptxSceneChartDataLabelPosition.OutsideEnd &&
+                        !effectiveOptions.Layout.HasLayout && effectiveOptions.ShapeStyle.IsEmpty &&
+                        !effectiveOptions.ShowLegendKey && labelParts.Count == 1 &&
+                        effectiveOptions.CustomTextRuns.Count == 0 && !HasChartLabelHardBreak(label) &&
+                        (await ResolveExteriorPieLabelBoxAsync(label, style, fontResolver, geometry,
+                            mid, frame, placementBox, labelHeight).ConfigureAwait(false)) is { } exterior)
+                    {
+                        labelBox = exterior;
+                        outsideEndPlaced = true;
+                    }
                 }
                 // Office draws leaders only for manual pie labels (the auto-radius
                 // Office reference carries a leader style yet zero leader strokes for
@@ -208,7 +220,7 @@ internal sealed partial class PptxRenderer
                 }
                 await AddPolarChartLabelRunsAsync(labelParts, label, effectiveOptions, wordSeparator, pieManualTextX, labelBox.Y, textWidth, labelBox.Height, style, alignment, pieWrapLines, pieWrapLongest, pieManualBottomAnchor).ConfigureAwait(false);
                 paints.Add(new PolarLabelPaint(labelBox, effectiveOptions.ShapeStyle, keyBox, keyFill,
-                    effectiveOptions.Layout.HasGeometryValues, runStart, runs.Count - runStart, leader));
+                    effectiveOptions.Layout.HasGeometryValues || outsideEndPlaced, runStart, runs.Count - runStart, leader));
             }
         }
         double[] offsets = await PlacePolarLabelRowsAsync(paints, runs, placementBox, fontResolver, context).ConfigureAwait(false);
@@ -316,6 +328,48 @@ internal sealed partial class PptxRenderer
                 cursor += runWidth + separatorWidth;
             }
         }
+    }
+
+    private static async ValueTask<ChartLayoutBox?> ResolveExteriorPieLabelBoxAsync(string label, ChartTextStyle style,
+        PresentationFontResolver? resolver, ChartPolarGeometry geometry, double angle, ChartFrameBox frame,
+        ChartPlotBox placementBox, double labelHeight)
+    {
+        var measurer = new ChartTextMeasurer(resolver);
+        double width = await measurer.MeasureAsync(label, style).ConfigureAwait(false);
+        var emission = style with { FontSize = OfficePdfTextEmissionProfile.FontSize(style.FontSize) };
+        if (!(width > 0d) || await measurer.TryMeasureInkBoundsAsync(label, emission).ConfigureAwait(false) is not { } ink)
+            return null;
+
+        double halfWidth = width / 2d;
+        double halfHeight = (ink.Top - ink.Bottom) / 2d;
+        double minX = Math.Max(frame.X, placementBox.X) + halfWidth;
+        double maxX = Math.Min(frame.X + frame.Width, placementBox.X + placementBox.Width) - halfWidth;
+        double minY = frame.Y + halfHeight;
+        double maxY = frame.Y + frame.Height - halfHeight;
+        if (minX > maxX || minY > maxY) return null;
+
+        // Keep the entire label on the outer side of the tangent at the slice
+        // midpoint. If a frame edge intervenes, slide along the frame while
+        // keeping the same clearance from the slice.
+        double dx = Math.Cos(angle), dy = Math.Sin(angle);
+        double distance = geometry.Radius * (1d + PptxChartMetricRules.PieManualLabelCircleGapRadiusFactor) +
+            Math.Abs(dx) * halfWidth + Math.Abs(dy) * halfHeight;
+        double centerX = Math.Clamp(geometry.CenterX + dx * distance, minX, maxX);
+        double centerY = Math.Clamp(geometry.CenterY + dy * distance, minY, maxY);
+        double shortfall = distance - ((centerX - geometry.CenterX) * dx + (centerY - geometry.CenterY) * dy);
+        if (shortfall > .001d)
+        {
+            double shiftX = (dx >= 0d ? maxX : minX) - centerX;
+            double shiftY = (dy >= 0d ? maxY : minY) - centerY;
+            double room = dx * shiftX + dy * shiftY;
+            if (room < shortfall) return null;
+            centerX += shiftX * (shortfall / room);
+            centerY += shiftY * (shortfall / room);
+        }
+
+        double baseline = centerY - (ink.Top + ink.Bottom) / 2d;
+        return new ChartLayoutBox(centerX - halfWidth, baseline - style.FontSize * PptxChartMetricRules.PieDataLabelBaselineFactor,
+            width, labelHeight);
     }
 
     // Greedy pie label word wrap: pack words into lines within maxWidth, counting each

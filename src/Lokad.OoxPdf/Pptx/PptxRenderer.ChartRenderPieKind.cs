@@ -92,7 +92,7 @@ internal sealed partial class PptxRenderer
                 RenderPieOrDoughnutSlices(graphics, theme, colorMap, chartPalette, polarLayout, pieSlices, total, polarPoints.PointFills, polarPoints.PointStrokes, polarPoints.PointExplosions, holeSize: 0d, polarPoints.FirstSliceAngle);
                 if (hasVisiblePieDataLabels)
                 {
-                    await RenderPieDataLabelsAsync(theme, colorMap, graphics, chartPalette, polarLayout, prepared.Layout.PlotBox, pieSlices, total, polarPoints.PointFills, polarPoints.PointExplosions, 0d, polarPoints.FirstSliceAngle, pieSeriesVectors[0].FormatCode, labelOptions, categoryLabels, seriesNames, fontResolver, fonts, context, sceneChart, linkAnnotations, reportedHyperlinkIds).ConfigureAwait(false);
+                    await RenderPieDataLabelsAsync(theme, colorMap, graphics, chartPalette, polarLayout, prepared.Layout.PlotBox, pieSlices, total, polarPoints.PointFills, polarPoints.PointExplosions, 0d, polarPoints.FirstSliceAngle, pieSeriesVectors[0].FormatCode, labelOptions, categoryLabels, seriesNames, fontResolver, fonts, context, sceneChart, linkAnnotations, reportedHyperlinkIds, outsidePieFrame: frame).ConfigureAwait(false);
                 }
                 await RenderChartLegendAsync(graphics, frame, plotBox, legendEntries, legend, legendStyle,
                     fontResolver, ChartLegendPlacement.Default, chartFonts: fonts, preparedBox: prepared.LegendBox).ConfigureAwait(false);
