@@ -785,12 +785,23 @@ internal static class PptxTypographyTests
         // and Latin draw. The equal-source zero-inset pair is pages 9 and 21.
         AssertEquivalent(noInsets, 152400);
         AssertEquivalent(asymmetric, 152400);
-        AssertEquivalent(asymmetric, edgeX);
+        PdfPage edge = AssertEquivalent(asymmetric, edgeX);
+        string edgeRuns = VerticalProbeRun(label, link: true);
+        PdfPage explicitNoWarp = RenderVerticalTextProbe("eaVert", shapeExtent, shapeExtent, asymmetric, edgeRuns,
+            edgeX, warpPreset: "textNoShape");
+        TestAssert.Equal(edge.Content, explicitNoWarp.Content);
+        TestAssert.Equal(edge.Annotations.Single(), explicitNoWarp.Annotations.Single());
+        PortableRenderingTests.ReadPaintedSourceLabel(explicitNoWarp, label);
+
+        PdfPage activeWarp = RenderVerticalTextProbe("eaVert", shapeExtent, shapeExtent, asymmetric, edgeRuns,
+            edgeX, warpPreset: "textArchUp");
+        var clipped = TestAssert.Throws<InvalidOperationException>(() => PortableRenderingTests.ReadPaintedSourceLabel(activeWarp, label));
+        TestAssert.Contains("Every source glyph must remain inside the paper and effective clips", clipped.Message);
 
         AssertLegacyPlacement("WΩ", "WΩ", shapeExtent);
         AssertLegacyPlacement("Alpha Bravo Charlie Delta", "Alpha", 111 * 12_700);
 
-        void AssertEquivalent(string insets, int x)
+        PdfPage AssertEquivalent(string insets, int x)
         {
             string runs = VerticalProbeRun(label, link: true);
             PdfPage standard = RenderVerticalTextProbe("vert", shapeExtent, shapeExtent, insets, runs, x);
@@ -801,6 +812,7 @@ internal static class PptxTypographyTests
             var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(eastAsian, label);
             TestAssert.True(glyphs.All(glyph => glyph.Ink.X > 0),
                 "The source-equivalent left-edge crop retains the full relocated label.");
+            return eastAsian;
         }
 
         void AssertLegacyPlacement(string text, string firstLabel, int height)
@@ -886,8 +898,9 @@ internal static class PptxTypographyTests
 
     private static PdfPage RenderVerticalTextProbe(string orientation, int width, int height, string bodyAttributes,
         string runs, int x = 152400, string? additionalParagraphs = null, string? shapeExtensions = null,
-        Func<string, string>? composeShapes = null)
+        Func<string, string>? composeShapes = null, string? warpPreset = null)
     {
+        string bodySuffix = warpPreset is null ? "/>" : $"""><a:prstTxWarp prst="{warpPreset}"/></a:bodyPr>""";
         string shape = $$"""
             <p:sp>
               <p:spPr>
@@ -895,7 +908,7 @@ internal static class PptxTypographyTests
                 <a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln>
               </p:spPr>
               <p:txBody>
-                <a:bodyPr vert="{{orientation}}" anchor="t" {{bodyAttributes}}/>
+                <a:bodyPr vert="{{orientation}}" anchor="t" {{bodyAttributes}}{{bodySuffix}}
                 <a:lstStyle/>{{VerticalProbeParagraph(runs)}}{{additionalParagraphs}}
               </p:txBody>{{shapeExtensions}}
             </p:sp>
