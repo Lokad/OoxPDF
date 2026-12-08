@@ -680,11 +680,20 @@ internal sealed partial class DocxRenderer
                 out bool admittedParagraphWraps, scope, includeParagraphRelativeDrawings: true);
             var cellClearances = CollectCellWrapClearances(first.FloatingDrawings, cancellationToken);
             var paragraphWraps = scope == LegacyWrapScope.All && markupContext.WordCompatiblePrintScale == 1d
-                ? MeasureParagraphWraps(first, cancellationToken) : null;
+                ? MeasureParagraphWraps(document, first, cancellationToken) : null;
             if (paragraphWraps is not null)
             {
                 if (TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope, paragraphWraps: paragraphWraps) is { } withParagraphWraps)
                     return withParagraphWraps;
+                if (paragraphWraps.Values.Any(boxes => boxes.Any(box => box.Drawing.IsColumnOpeningWrapRectangle)))
+                {
+                    // A rejected terminal band cannot revoke the earlier wraps.
+                    paragraphWraps = paragraphWraps.Where(entry =>
+                        !entry.Value.Any(box => box.Drawing.IsColumnOpeningWrapRectangle)).ToDictionary();
+                    if (paragraphWraps.Count > 0 &&
+                        TryWrap(first, floatingBands, affectedDrawings, cellClearances, scope, paragraphWraps: paragraphWraps) is { } earlierWraps)
+                        return earlierWraps;
+                }
                 if (paragraphWraps.Count > 1 && paragraphWraps.Values.Any(boxes => boxes.Any(box => box.Drawing.FollowsOpeningBodySquareWrapRectangle)))
                 {
                     // A rejected pair must not revoke a separate measured
@@ -806,7 +815,8 @@ internal sealed partial class DocxRenderer
         return first;
     }
 
-    private static Dictionary<int, List<DocxFloatingDrawingLayout>>? MeasureParagraphWraps(DocxLayout layout, CancellationToken token)
+    private static Dictionary<int, List<DocxFloatingDrawingLayout>>? MeasureParagraphWraps(
+        DocxDocument document, DocxLayout layout, CancellationToken token)
     {
         Dictionary<int, List<DocxFloatingDrawingLayout>>? byBlock = null;
         HashSet<int>? pairedBlocks = null;
@@ -837,7 +847,13 @@ internal sealed partial class DocxRenderer
                 left > paintLeft || left + width < paintLeft + paintWidth || top < paintTop || top - height > paintTop - paintHeight)
                 continue;
             var page = layout.Pages[pageIndex];
-            if (page.ColumnFrames.Count != 1 || left >= page.Width - page.MarginRight || left + width <= page.MarginLeft ||
+            var columns = page.ResolveSourceColumnFrames(block);
+            if ((source.IsColumnOpeningWrapRectangle
+                    ? document.FinalSectionBreak?.TypeValue != DocxSectionBreakType.Continuous ||
+                        block < 1 || block > document.BodyElements.Count || document.BodyElements[block - 1] is not DocxSectionBreakElement ||
+                        columns.Count != 2 || left < columns[0].X || left + width > columns[0].X + columns[0].Width + .000001d
+                    : page.ColumnFrames.Count != 1) ||
+                left >= page.Width - page.MarginRight || left + width <= page.MarginLeft ||
                 source.IsBodyOwnerWrapRectangle &&
                     (left < page.MarginLeft || left + width > page.Width - page.MarginRight ||
                      !HasBodyOwnerWrapTop(source, line, ownerTop, top) ||

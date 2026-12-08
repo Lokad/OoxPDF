@@ -637,6 +637,7 @@ internal sealed partial class DocxLayoutEngine
         DocxBodyColumnBand? continuousColumnBand = null;
         List<DocxBodyColumnBand>? completedColumnBands = null;
         DocxBalancedColumnPlan? balancedColumnPlan = null;
+        (DocxFloatingDrawing Drawing, int Start, int Page, double Top, DocxBalancedColumnPlan Plan)? terminalWrappedBand = null;
         int? streamedColumnEnd = null;
         int lastStreamBalancePage = -1;
         double? firstBalancedColumnBottom = null;
@@ -1021,6 +1022,8 @@ internal sealed partial class DocxLayoutEngine
                 return ownerTop;
             bool rectangle = drawing.Drawing.IsBodyOwnerWrapRectangle;
             if (drawing.Drawing.WrapKind != DocxFloatingWrapKind.TopAndBottom || drawing.Drawing.IsBodyFollowingWrapRectangle ||
+                drawing.Drawing.IsColumnOpeningWrapRectangle &&
+                    (terminalWrappedBand is not { } terminal || terminal.Start != ownerIndex || terminal.Page != ProjectCurrentPageNumber() - 1) ||
                 (drawing.Drawing.Image is null && !rectangle ? !glyphless :
                     glyphless || !rectangle && drawing.AnchorPageIndex != ProjectCurrentPageNumber() - 1) ||
                 ResolveParagraphWrapBand(drawing, ownerTop, allowBeyondFrame: rectangle) is not { } band ||
@@ -2142,6 +2145,44 @@ internal sealed partial class DocxLayoutEngine
             return remainingBreaks == 0;
         }
 
+        DocxBalancedColumnPlan? PlanTerminalWrappedColumnBand(DocxPageGeometry incoming, int start, double top)
+        {
+            if (textMeasurer is null || hasNormalNotes || !HasCompatibleColumnBandFrame(incoming) ||
+                HasStaticSectionContent(page.PageSettings) || HasStaticSectionContent(incoming.PageSettings) ||
+                incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width ||
+                paragraphWraps?.GetValueOrDefault(start) is not
+                    [{ Drawing.IsColumnOpeningWrapRectangle: true, AnchorPageIndex: int measuredPage,
+                        WrapExclusionHeight: double height } box] ||
+                previousStaticLayout is null ||
+                !incoming.ColumnFrames.SequenceEqual(previousStaticLayout.Pages[measuredPage].ResolveSourceColumnFrames(start)) ||
+                currentItems[^1] is not DocxTextLineLayout outgoing ||
+                !PlainLineInkClearsRectangle(outgoing, top, above: true))
+                return null;
+
+            double bottom = CurrentFrameBottom();
+            if (ResolveBodyWrapBands() is { } bands &&
+                (bands.Vertical?.Any(band => band.Bottom < top && band.Top > bottom) == true ||
+                 bands.Side?.Any(band => band.Bottom < top && band.Top > bottom) == true))
+                return null;
+
+            foreach (var drawing in document.FloatingDrawings)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (drawing != box.Drawing && (drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) is int owner && owner >= start)
+                    return null;
+            }
+
+            // This terminal band stays in the first column only if its complete
+            // measured text and the owner's actual wrap height fit that frame.
+            var plan = MeasureBalancedColumnPlan(document.BodyElements, start, document.BodyElements.Count, left.Width,
+                top - bottom, textMeasurer, defaultTabStopPoints, CurrentPageNumber(),
+                document.Settings.CompatibilityMode == 15, cancellationToken, null, out _,
+                consumedBefore: height, keepFirstColumn: true);
+            if (plan is not null)
+                terminalWrappedBand = (box.Drawing, start, ProjectCurrentPageNumber() - 1, top, plan);
+            return plan;
+        }
+
         DocxBalancedColumnPlan? PlanTerminalFootnoteColumnBand(DocxPageGeometry incoming, int start, double top)
         {
             if (textMeasurer is null || ResolveBodyWrapBands() is not null ||
@@ -2704,6 +2745,8 @@ internal sealed partial class DocxLayoutEngine
                                   (incomingBalance = PlanBalancedColumnBand(nextGeometry, elementIndex + 1, cursorY - pendingSpacingAfter,
                                       out incomingStreamEnd)) is not null || incomingStreamEnd is not null) ||
                             (incomingBalance = PlanHiddenAnchorColumnBand(nextGeometry, elementIndex + 1,
+                                cursorY - pendingSpacingAfter)) is not null ||
+                            (incomingBalance = PlanTerminalWrappedColumnBand(nextGeometry, elementIndex + 1,
                                 cursorY - pendingSpacingAfter)) is not null)
                         {
                             // The incoming continuous section owns these live
@@ -4954,6 +4997,44 @@ internal sealed partial class DocxLayoutEngine
                     }
                 }
             }
+        if (terminalWrappedBand is { } terminalBand)
+        {
+            // The section and its foreground wrap commit together. Reject a
+            // moved, missing or clipping owner before publishing the trial.
+            var placed = confirmedRectangles?.SingleOrDefault(box => box.Drawing == terminalBand.Drawing);
+            if (placed is not { AdmittedBodyRectangle: true, PlacedTop: double top,
+                    ExtentHeightPoints: double height, AnchorColumnIndex: 0 } ||
+                placed.AnchorPageIndex != terminalBand.Page || Math.Abs(top - terminalBand.Top) > .000001d ||
+                terminalBand.Page != pagesWithStaticText.Length - 1)
+                failedOwnerWrapAdmission = true;
+            else
+            {
+                var terminalPage = pagesWithStaticText[terminalBand.Page];
+                var columns = terminalPage.ResolveSourceColumnFrames(terminalBand.Start);
+                failedOwnerWrapAdmission |= columns.Count != 2 || !MatchesTerminalColumnLines();
+
+                bool MatchesTerminalColumnLines()
+                {
+                    using var items = terminalPage.Items.Where(item => item.GetSourceBlockIndex() >= terminalBand.Start).GetEnumerator();
+                    for (int block = terminalBand.Start; block < terminalBand.Plan.EndBlockIndex; block++)
+                    {
+                        var expected = terminalBand.Plan.ParagraphLines[block];
+                        for (int index = 0; index < expected.Length; index++)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (!items.MoveNext() || items.Current is not DocxTextLineLayout line ||
+                                line.SourceBlockIndex != block || line.SourceLineIndex != index ||
+                                line.Text.TrimEnd() != expected[index].Text.TrimEnd() ||
+                                DocxLayoutColumnOwnership.ResolveColumnIndex(columns, line.X, line.Width) != 0 ||
+                                !PlainLineInkClearsRectangle(line, top - height, above: false) ||
+                                !PlainLineInkClearsRectangle(line, terminalPage.MarginBottom, above: true))
+                                return false;
+                        }
+                    }
+                    return !items.MoveNext();
+                }
+            }
+        }
         return new DocxLayout(
             pagesWithStaticText,
             confirmedRectangles ?? floatingDrawings,

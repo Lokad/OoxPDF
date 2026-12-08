@@ -57,7 +57,8 @@ internal sealed partial class DocxLayoutEngine
         int start, int end, double width, double availableDepth, IDocxTextMeasurer measurer, double defaultTabStop,
         DocxPageNumber page, bool justifySpaces, CancellationToken token, int? explicitBreakIndex,
         out bool exceedsCapacity, DocxWrappedTextLine[]? startingLines = null, int startingLineIndex = 0,
-        double consumedBefore = 0d, bool terminalFootnoteBand = false, double? outgoingHiddenAnchorHeight = null)
+        double consumedBefore = 0d, bool terminalFootnoteBand = false, double? outgoingHiddenAnchorHeight = null,
+        bool keepFirstColumn = false)
     {
         exceedsCapacity = false;
         if (!(availableDepth > 0d)) return null;
@@ -119,7 +120,8 @@ internal sealed partial class DocxLayoutEngine
                 Math.Max(1d, width - left - right), Math.Max(1d, width - continuation - right),
                 size, measurer, tabs, defaultTabStop, page, token, ResolveFirstLineHangingTabStops(paragraph, tabs, 1d),
                 1d, 0, justifySpaces, unobstructed: true);
-            if (lines.Length == 0) return null;
+            if (lines.Length == 0 || keepFirstColumn && index == start && (lines.Length != 1 || spacing.AppliedBeforeSpacing != 0d))
+                return null;
             paragraphs.Add(index, lines);
             if (explicitBreakIndex is null && index != start) cuts.Add((index, 0, depth, rightSpacing.AppliedBeforeSpacing - spacing.AppliedBeforeSpacing, after));
             int firstLine = resumesMeasuredParagraph ? startingLineIndex : 0;
@@ -135,7 +137,7 @@ internal sealed partial class DocxLayoutEngine
                     !DocxParagraphFragmentPolicy.HasOneLineHead(paragraph, remainingLines, retainedLines) &&
                     !DocxParagraphFragmentPolicy.HasOneLineTail(paragraph, remainingLines, retainedLines))
                     cuts.Add((index, line, depth, 0d, 0d));
-                if (terminalFootnoteBand && !FitsLineAdvance(MeasureDrawableTextSpansForLayout(lines[line].Spans, size,
+                if ((terminalFootnoteBand || keepFirstColumn) && !FitsLineAdvance(MeasureDrawableTextSpansForLayout(lines[line].Spans, size,
                         measurer, lines[line].TabStopsOverride ?? tabs, defaultTabStop, page),
                     Math.Max(1d, width - (line == 0 ? left : continuation) - right))) return null;
                 double advance = ResolveWrappedBodyLineProfile(paragraph, profile, size, lines[line], measurer, useLineMetrics).Profile.LineHeight;
@@ -144,7 +146,7 @@ internal sealed partial class DocxLayoutEngine
                 lineDepth += advance;
                 // Regardless of a column owner's leading/trailing spacing,
                 // the line boxes alone must fit the two available frames.
-                if (!FitsLineAdvance(lineDepth, 2d * availableDepth))
+                if (!FitsLineAdvance(lineDepth, 2d * availableDepth) || keepFirstColumn && !FitsLineAdvance(depth, availableDepth))
                 {
                     exceedsCapacity = true;
                     return null;
@@ -156,6 +158,9 @@ internal sealed partial class DocxLayoutEngine
 
         if (explicitBreakIndex is { } authoredBreak)
             return depth + after <= availableDepth ? new(end, authoredBreak, 0, paragraphs, breakAdvance) : null;
+
+        if (keepFirstColumn)
+            return FitsLineAdvance(depth + after, availableDepth) ? new(end, null, 0, paragraphs) : null;
 
         (int Block, int Line)? chosen = null;
         double lowestDepth = availableDepth;

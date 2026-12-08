@@ -876,8 +876,9 @@ internal sealed partial class DocxReader
             WrapRectangleFrame.BodyParagraphOwner => IsOffset(vertical, "paragraph") &&
                 (IsOffset(horizontal, "margin") &&
                     (topAndBottom || (ownerOffset == 0 || square) && IsOpeningSideRectangle()) ||
-                 topAndBottom && ownerOffset > 0 && IsOffset(horizontal, "column") &&
-                    OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0),
+                 topAndBottom && IsOffset(horizontal, "column") &&
+                    (ownerOffset == 0 && IsOpeningOwnerAnchor() && IsDrawingRun() && HasZeroEffectExtent() ||
+                     ownerOffset > 0 && OoxUnits.ReadCoordinateEmus(horizontal!.Element(wp + "posOffset")!.Value) == 0)),
             WrapRectangleFrame.BodyParagraphOwnerPair => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
                 square && ownerOffset == 0,
             WrapRectangleFrame.BodyForeground => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&

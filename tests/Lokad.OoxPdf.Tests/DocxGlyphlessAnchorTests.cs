@@ -2827,6 +2827,63 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxTerminalColumnRectangleAndTextFitTheSameSheet()
+    {
+        const string unsupported = "DOCX_UNSUPPORTED_FLOATING_DRAWING";
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var fitting = Render(6000, 140, mode, geometry);
+            var page = fitting.Pages.Single();
+            TestAssert.Contains("176 228 100 24 re f", page.Content);
+            TestAssert.True(fitting.Diagnostics.All(item => item.Id != unsupported),
+                "The measured column rectangle has committed foreground paint.");
+            var outgoing = FindLabel(fitting.Pages, "Previous title");
+            var owner = FindLabel(fitting.Pages, "Centered owner");
+            var caption = FindLabel(fitting.Pages, "Centered caption");
+            var tail = FindLabel(fitting.Pages, "Left column tail");
+            TestAssert.Equal((1, 36d), (outgoing.Page, outgoing.X));
+            TestAssert.True(owner.Page == 1 && owner.X > 36d && owner.X < 288d &&
+                caption.Page == 1 && caption.X > 36d && caption.X < 288d,
+                "The owner and caption stay centered in the live left column.");
+            TestAssert.Equal((1, 36d), (tail.Page, tail.X));
+            TestAssert.Equal(36d, Math.Round(outgoing.Y - owner.Y, 3));
+            TestAssert.Equal(12d, Math.Round(owner.Y - caption.Y, 3));
+            TestAssert.Equal(12d, Math.Round(caption.Y - tail.Y, 3));
+
+            foreach (var (height, offset) in new[] { (2400, 140), (6000, 153) })
+            {
+                var rejected = Render(height, offset, mode, geometry);
+                var ordinary = Render(height, null, mode, geometry);
+                TestAssert.Equal(2, rejected.Pages.Length);
+                TestAssert.Equal(2, FindLabel(rejected.Pages, "Left column tail").Page);
+                TestAssert.True(ordinary.Pages.Select(page => page.Content).SequenceEqual(rejected.Pages.Select(page => page.Content)),
+                    "A shape crossing its column edge or a terminal band that cannot fit keeps the complete fallback.");
+                TestAssert.True(rejected.Diagnostics.Any(item => item.Id == unsupported),
+                    "A rejected foreground rectangle still reports its fallback.");
+            }
+        }
+
+        (PdfPage[] Pages, List<OoxPdfDiagnostic> Diagnostics) Render(int height, int? offset,
+            OoxPdfDocxMarkupMode mode, OoxPdfDocxMarkupGeometryMode geometry)
+        {
+            string spacing = RectangleOwnerSpacing(12);
+            string section = $"""
+                <w:sectPr><w:pgSz w:w="12240" w:h="{height}"/>
+                  <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/></w:sectPr>
+                """;
+            string rectangle = offset is int x ? OwnerRectangle(24, false, width: 100,
+                horizontalReference: "column", horizontalOffset: x) : string.Empty;
+            string centered = spacing + """<w:jc w:val="center"/>""";
+            string body = Paragraph("Previous title", spacing + section) +
+                $"<w:p><w:pPr>{centered}</w:pPr>{rectangle}<w:r><w:t>Centered owner</w:t></w:r></w:p>" +
+                Paragraph("Centered caption", centered) + Paragraph("Left column tail", spacing);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            return (RenderFrameBody(body, height, resolver, mode, geometry, columns: 2, diagnosticSink: diagnostics.Add,
+                continuousFinalSection: true), diagnostics);
+        }
+    }
+
     public static void DocxHiddenMarkRectangleStaysInOutgoingContinuousColumn()
     {
         var resolver = new PortableRenderingTests.PinnedResolver();
@@ -3700,8 +3757,9 @@ internal static class DocxGlyphlessAnchorTests
     private static PdfPage[] RenderFrameBody(string body, int height, IFontResolver resolver, OoxPdfDocxMarkupMode mode,
         OoxPdfDocxMarkupGeometryMode geometry, string? compatibility = null, int columns = 1,
         Action<OoxPdfDiagnostic>? diagnosticSink = null, int width = 12240, int margin = 720, int columnGap = 720,
-        string? runStyles = null)
+        string? runStyles = null, bool continuousFinalSection = false)
     {
+        string sectionType = continuousFinalSection ? """<w:type w:val="continuous"/>""" : string.Empty;
         string columnSetup = columns == 1 ? "" : $"""<w:cols w:num="{columns}" w:space="{columnGap}"/>""";
         var parts = new Dictionary<string, string>
         {
@@ -3710,7 +3768,7 @@ internal static class DocxGlyphlessAnchorTests
             ["word/document.xml"] = $"""
                 <w:document xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:body>
                   {body}
-                  <w:sectPr><w:pgSz w:w="{width}" w:h="{height}"/>
+                  <w:sectPr>{sectionType}<w:pgSz w:w="{width}" w:h="{height}"/>
                     <w:pgMar w:top="{margin}" w:bottom="{margin}" w:left="{margin}" w:right="{margin}"/>
                     {columnSetup}
                   </w:sectPr>

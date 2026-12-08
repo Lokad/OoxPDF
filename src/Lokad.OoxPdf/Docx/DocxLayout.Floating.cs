@@ -1422,7 +1422,7 @@ internal sealed partial class DocxLayoutEngine
             horizontalRelativeFrom, anchorPage, anchorPageIndex,
             textFrame?.ColumnIndex ?? paragraphReferenceBounds?.FirstColumnIndex ?? sourceBlock?.FirstColumnIndex,
             hasCharacterOffset ? textFrame : null,
-            drawing.IsHiddenBodyAnchorRectangle && horizontalRelativeFrom == "column"
+            (drawing.IsHiddenBodyAnchorRectangle || drawing.IsColumnOpeningWrapRectangle) && horizontalRelativeFrom == "column"
                 ? anchorPage?.ResolveSourceColumnFrames(drawing.LayoutBlockIndex ?? drawing.SourceBlockIndex) : null);
         if (drawing.IsCellBackgroundRectangle && bodyCellAnchor is { Cell: { } backgroundCell })
         {
