@@ -1119,6 +1119,78 @@ internal static class DocxSectionNavigationTests
             PortableRenderingTests.ReadPaintedSourceLabel(page, incomingLabel)[0].Origin.Y, 3);
     }
 
+    public static void DocxFixedParagraphFrameKeepsItsContinuousSectionCarrierAndFollower()
+    {
+        const string subject = "Subject", greeting = "Greeting marker", following = "Body marker";
+        var fonts = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in Modes)
+        {
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout
+                : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var renderer = new DocxRenderer(fonts, mode, geometry);
+            PdfPage ordinary = Paint(width: null);
+            PdfPage framed = Paint(width: 9100);
+            PdfPage lower = Paint(width: 9100, offset: 600);
+            TestAssert.Equal(Baseline(ordinary, subject), Baseline(framed, subject));
+            TestAssert.Equal(20d, Gap(ordinary, greeting, framed, greeting));
+            TestAssert.Equal(20d, Gap(framed, greeting, framed, following));
+            TestAssert.Equal(10d, Gap(framed, greeting, lower, greeting));
+            TestAssert.Equal(10d, Gap(framed, following, lower, following));
+            TestAssert.Equal(ordinary.Content, Paint(width: 4000).Content);
+            TestAssert.Equal(ordinary.Content, Paint(width: 9100, height: 100).Content);
+            TestAssert.Equal(ordinary.Content, Paint(width: 9100, offset: 15400).Content);
+
+            PdfPage[] shortOrdinary = Render(width: null, pageHeight: 5400, followerRepeats: 9);
+            PdfPage[] shortFramed = Render(width: 9100, pageHeight: 5400, followerRepeats: 9);
+            TestAssert.True(shortOrdinary.Select(page => page.Content).SequenceEqual(shortFramed.Select(page => page.Content)),
+                "A follower that needs more room retains ordinary page admission.");
+
+            PdfPage Paint(int? width, int height = 400, int offset = 400) => Render(width, height, offset).Single();
+
+            PdfPage[] Render(int? width, int height = 400, int offset = 400, int pageHeight = 16000, int followerRepeats = 1)
+            {
+                XElement Section(bool incoming) => new(W + "sectPr",
+                    incoming ? new XElement(W + "type", new XAttribute(W + "val", "continuous")) : null,
+                    new XElement(W + "pgSz", new XAttribute(W + "w", 12000), new XAttribute(W + "h", pageHeight)),
+                    new XElement(W + "pgMar", new XAttribute(W + "top", 1440), new XAttribute(W + "bottom", 1440),
+                        new XAttribute(W + "left", 1440), new XAttribute(W + "right", 1440)));
+
+                XElement TextParagraph(string text, params XElement[] properties) => new(W + "p",
+                    new XElement(W + "pPr", properties,
+                        new XElement(W + "spacing", new XAttribute(W + "before", 0), new XAttribute(W + "after", 0),
+                            new XAttribute(W + "line", 360), new XAttribute(W + "lineRule", "auto"))),
+                    new XElement(W + "r", new XElement(W + "rPr", new XElement(W + "sz", new XAttribute(W + "val", 28))),
+                        new XElement(W + "t", text)));
+
+                var table = new XElement(W + "tbl", new XElement(W + "tblPr"),
+                    new XElement(W + "tblGrid", new XElement(W + "gridCol", new XAttribute(W + "w", 8000))),
+                    new XElement(W + "tr", new XElement(W + "tc", TextParagraph(subject))));
+                var carrier = TextParagraph(greeting, Section(incoming: false));
+                if (width is int frameWidth)
+                    carrier.Element(W + "pPr")!.AddFirst(new XElement(W + "framePr",
+                        new XAttribute(W + "w", frameWidth), new XAttribute(W + "h", height), new XAttribute(W + "hRule", "exact"),
+                        new XAttribute(W + "wrap", "auto"), new XAttribute(W + "hAnchor", "page"), new XAttribute(W + "vAnchor", "text"),
+                        new XAttribute(W + "x", 1440), new XAttribute(W + "y", offset)));
+
+                using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = new XElement(W + "document", new XElement(W + "body",
+                        TextParagraph("Above subject"), table, carrier,
+                        TextParagraph(string.Join(' ', Enumerable.Repeat(following, followerRepeats))), Section(incoming: true))).ToString()
+                });
+                return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, mode), null, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+
+        static double Baseline(PdfPage page, string label) =>
+            PortableRenderingTests.ReadPaintedSourceLabel(page, label)[0].Origin.Y;
+
+        static double Gap(PdfPage first, string firstLabel, PdfPage second, string secondLabel) =>
+            Math.Round(Baseline(first, firstLabel) - Baseline(second, secondLabel), 3);
+    }
+
     public static void DocxContinuousSectionKeepsInheritedStaticStoriesOnOnePage()
     {
         foreach (var mode in Modes)

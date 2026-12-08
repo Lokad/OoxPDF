@@ -25,6 +25,32 @@ internal sealed partial class DocxLayoutEngine
         paragraph.Revisions.Count == 0 && !DocxInlineContent.HasContentRevisionRanges(paragraph) &&
         !paragraph.HasDeletedParagraphMark && paragraph.DeletedText.Length == 0 && paragraph.ListLabel is null;
 
+    private static bool FitsSectionCarrierFrameInk(DocxTextLineLayout line, DocxSectionCarrierFrame frame,
+        DocxFontPlanTextMeasurer fontPlan, double top, double bottom, CancellationToken token)
+    {
+        const double emissionRounding = .001d;
+        bool hasInk = false;
+        foreach (var segment in line.Segments)
+        {
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(segment.Text)) continue;
+            if (segment is not { Role: DocxTextSegmentRole.Text, FallbackFace: null } ||
+                segment.StyleRun.EffectiveProperties is not { Bold: false, Italic: false, CharacterSpacingPoints: 0d } ||
+                !fontPlan.TryMeasurePlainTextInkExtents(new(segment.Text, segment.StyleRun,
+                    segment.SourceTextRunIndex, segment.SourceTextOffsetInRun), out double ascent, out double descent,
+                    out double left, out double right))
+                return false;
+
+            double baseline = line.BaselineY + segment.BaselineOffsetY - frame.Offset;
+            if (baseline - descent <= bottom + emissionRounding || baseline + ascent >= top - emissionRounding ||
+                segment.X + left < frame.Left || segment.X + segment.Width + right >= frame.Left + frame.Width - emissionRounding)
+                return false;
+            hasInk = true;
+        }
+
+        return hasInk;
+    }
+
     private static int FirstSeparatePagePictureBoundary(DocxDocument document, CancellationToken token)
     {
         int firstPictureBlock = document.BodyElements.Count;

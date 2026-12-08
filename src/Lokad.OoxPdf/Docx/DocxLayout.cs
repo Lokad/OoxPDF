@@ -2795,6 +2795,59 @@ internal sealed partial class DocxLayoutEngine
             !HasStaticSectionContent(page.PageSettings) && !HasStaticSectionContent(incoming.PageSettings) &&
             HasMatchingSectionBodyFrames(page, incoming, document);
 
+        void PlaceContinuousSectionCarrierFrame(DocxSectionCarrierFrame frame, int boundaryIndex)
+        {
+            if (paragraphSpacingScale != 1d || reservePrintScale != 1d || ResolveBodyWrapBands() is not null ||
+                boundaryIndex < 2 || boundaryIndex + 1 >= document.BodyElements.Count ||
+                boundaryIndex - 1 <= keepChainEndIndex || pendingSpacingAfter != 0d ||
+                textMeasurer is not DocxFontPlanTextMeasurer fontPlan || currentItems.Count < 2 ||
+                document.BodyElements[boundaryIndex - 2] is not DocxTableElement { Table.HasFloatingPosition: false } ||
+                currentItems[^2] is not DocxTableRowLayout { IsRepeatedHeader: false } row ||
+                row.Table.SourceBlockIndex != boundaryIndex - 2 ||
+                currentItems[^1] is not DocxTextLineLayout
+                {
+                    IsFirstParagraphLine: true, AppliedBeforeSpacing: 0d, FirstLineInsetPoints: double inset,
+                    LineHeight: > 0d and double height, SourceBaselineOffset: 0d, LineEndTabLeaders.Count: 0,
+                    SourceParagraph: { HasParagraphBorders: false, Shading: null, CommentRanges.Count: 0,
+                        DrawingOwners.Count: 0, InlineReferences.Count: 0, KeepRules.KeepLines: not true } carrier
+                } line || line.SourceBlockIndex != boundaryIndex - 1 || !IsPlainKeepChainParagraph(carrier) ||
+                frame.Left != x || frame.Width > width ||
+                document.BodyElements[boundaryIndex + 1] is not DocxParagraphElement
+                    { Paragraph: { KeepRules.KeepNext: not true, HasParagraphBorders: false } follower } ||
+                !IsPlainKeepChainParagraph(follower) || follower.Runs.FirstOrDefault(run =>
+                    run.Text.Length != 0 && !run.EffectiveProperties.Hidden) is not { } leading ||
+                !char.IsLetterOrDigit(leading.Text[0])) return;
+
+            // The outgoing line still owns its measured bearing from the table
+            // edge. Use the fixed frame only when no text can start beside it.
+            double originalTop = line.BaselineY + inset;
+            double top = originalTop - frame.Offset;
+            double bottom = top - frame.Height;
+            double firstLineInset = GetParagraphFirstLineTextStartOffset(follower, GetParagraphFontSize(follower),
+                fontPlan, 1d, defaultTabStopPoints);
+            double rightInset = GetParagraphRightInset(follower, 1d);
+            double firstGlyphWidth = fontPlan.MeasureText(leading, leading.Text[..1], leading.EffectiveProperties.FontSize);
+            if (Math.Abs(originalTop - row.Y) > .000001d || Math.Abs(originalTop - height - cursorY) > .000001d ||
+                firstLineInset < 0d || rightInset < 0d || firstGlyphWidth <= width - frame.Width ||
+                !FitsSectionCarrierFrameInk(line, frame, fontPlan, top, bottom, cancellationToken)) return;
+
+            // Keep the entire successor on the shared sheet. An estimate of
+            // its first line alone would miss a widow or kept-paragraph turn.
+            var spacing = ResolveParagraphSpacingProfile(null, follower, 0d, 1d);
+            double followerHeight = EstimateParagraphContentHeight(follower, width, fontPlan, defaultTabStopPoints,
+                CurrentPageNumber(), 1d, scaleExactBodyAdvances: false, cancellationToken: cancellationToken,
+                wrapDefaultTabsAtEdge: true);
+            if (!FitsLineAdvance(followerHeight + spacing.AppliedBeforeSpacing,
+                bottom - CurrentParagraphFrameBottom(spacing.ParagraphAfterSpacing))) return;
+
+            currentItems[^1] = line.Translate(0d, -frame.Offset) with
+            {
+                LineHeight = frame.Height,
+                BodyLineBoxHeightPoints = frame.Height
+            };
+            cursorY = bottom;
+        }
+
         for (int elementIndex = 0; elementIndex < document.BodyElements.Count; elementIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -3006,8 +3059,14 @@ internal sealed partial class DocxLayoutEngine
                             if (admitBoundary)
                             {
                                 boundaryType = followingType;
-                                confirmContinuousForWarning = document.DeferredContinuousSectionBreaks != 0 &&
-                                    HasCompleteContinuousBodyFrame(sectionBreak, following, nextGeometry);
+                                if ((document.DeferredContinuousSectionBreaks != 0 || sectionBreak.CarrierFrame is not null) &&
+                                    HasCompleteContinuousBodyFrame(sectionBreak, following, nextGeometry))
+                                {
+                                    confirmContinuousForWarning = document.DeferredContinuousSectionBreaks != 0;
+                                    if (sectionBreak.CarrierFrame is { } carrierFrame &&
+                                        nextGeometry.PageSettings is { PageNumberStart: null, BodyLineGridPitch: null or <= 0d })
+                                        PlaceContinuousSectionCarrierFrame(carrierFrame, elementIndex);
+                                }
                                 // An explicit break has already opened this page. A bare
                                 // section carrier alone does not give it to the old section.
                                 if (retainsOpenPageStories && !withoutStaticStories &&

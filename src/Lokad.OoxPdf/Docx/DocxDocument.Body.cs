@@ -189,6 +189,8 @@ internal sealed record DocxSectionColumn(
     string? WidthValue,
     string? SpaceValue);
 
+internal readonly record struct DocxSectionCarrierFrame(double Left, double Width, double Offset, double Height);
+
 internal sealed record DocxSectionBreakElement(
     DocxPageSettings PageSettings,
     DocxSectionBreakType? TypeValue,
@@ -200,6 +202,7 @@ internal sealed record DocxSectionBreakElement(
     public bool HasBareParagraphMark { get; init; }
     public bool HasPropertyOnlyParagraphCarrier { get; init; }
     public bool HasClearOnlyParagraphCarrier { get; init; }
+    public DocxSectionCarrierFrame? CarrierFrame { get; init; }
 
     internal static int? ParseColumnCount(string? value) =>
         int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) ? count : null;

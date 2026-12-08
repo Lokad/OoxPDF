@@ -392,6 +392,26 @@ internal sealed partial class DocxReader
         };
     }
 
+    private static DocxSectionCarrierFrame? ReadSectionCarrierFrame(XElement properties)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (properties.Element(w + "framePr") is not { HasElements: false, Value.Length: 0 } frame ||
+            ReadToken(frame, "hAnchor") != "page" || ReadLegacyFrameVerticalReference(frame) != "text" ||
+            ReadToken(frame, "hRule") != "exact" || ReadToken(frame, "wrap") is not ("auto" or "around") ||
+            HasPaintedOrUnknownFrameBorder(properties.Element(w + "pBdr")) ||
+            frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
+                (attribute.Name.Namespace != w || attribute.Name.LocalName is not
+                    ("w" or "h" or "hRule" or "hAnchor" or "vAnchor" or "wrap" or "x" or "y"))) ||
+            ReadFrameTwips(frame, "w") is not (> 0 and int width) ||
+            ReadFrameTwips(frame, "h") is not (> 0 and int height) ||
+            ReadFrameTwips(frame, "x") is not (>= 0 and int left) ||
+            ReadFrameTwips(frame, "y") is not (>= 0 and int offset))
+            return null;
+
+        return new(OoxUnits.TwipsToPoints(left), OoxUnits.TwipsToPoints(width),
+            OoxUnits.TwipsToPoints(offset), OoxUnits.TwipsToPoints(height));
+    }
+
     private static DocxFloatingDrawing? ReadLegacyParagraphFrame(XElement frame, XElement? border,
         (int HeightTwips, double BaselineOffset)? dropCap, bool useImplicitMarginOffset = false, bool pageBreakBefore = false)
     {

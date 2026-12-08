@@ -229,17 +229,19 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
         TryMeasurePlainTextInkVerticalBounds(span, out _, out descent);
 
     internal bool TryMeasurePlainTextInkVerticalBounds(DocxTextSpan span, out double ascent, out double descent) =>
-        TryMeasurePlainTextInkExtents(span, out ascent, out descent, out _);
+        TryMeasurePlainTextInkExtents(span, out ascent, out descent, out _, out _);
 
     internal bool TryMeasurePlainTextInkRightReach(DocxTextSpan span, out double right)
     {
         right = 0d;
         return span.StyleRun.EffectiveProperties is { Bold: false, Italic: false, CharacterSpacingPoints: 0d } &&
-            TryMeasurePlainTextInkExtents(span, out _, out _, out right);
+            TryMeasurePlainTextInkExtents(span, out _, out _, out _, out right);
     }
 
-    private bool TryMeasurePlainTextInkExtents(DocxTextSpan span, out double ascent, out double descent, out double right)
+    internal bool TryMeasurePlainTextInkExtents(DocxTextSpan span, out double ascent, out double descent,
+        out double left, out double right)
     {
+        left = 0d;
         right = 0d;
         ascent = 0d;
         descent = 0d;
@@ -265,6 +267,7 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
             {
                 ascent = Math.Max(ascent, bounds.YMax * size / font.UnitsPerEm);
                 descent = Math.Max(descent, -bounds.YMin * size / font.UnitsPerEm);
+                left = Math.Min(left, bounds.XMin * size / font.UnitsPerEm);
                 right = Math.Max(right, bounds.XMax * size / font.UnitsPerEm);
             }
             else if (!font.IsEmptyTrueTypeGlyph(glyph)) return false;

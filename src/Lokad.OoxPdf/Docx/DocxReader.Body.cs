@@ -387,6 +387,9 @@ internal sealed partial class DocxReader
             lastSectionProperties = sectionProperties;
             var section = ReadSectionBreak(sectionProperties, package, relationships, styles, numbering,
                 settings, markupMode, cancellationToken, storyCache, revision);
+            if (section.Revisions.Count == 0 && carrier?.Parent?.Name == WordprocessingNamespace + "body" &&
+                ReadSectionCarrierFrame(paragraphProperties) is { } frame)
+                section = section with { CarrierFrame = frame };
             if (revision is null && carrier is not null && !carrier.Elements().Skip(1).Any())
                 section = section with
                 {
