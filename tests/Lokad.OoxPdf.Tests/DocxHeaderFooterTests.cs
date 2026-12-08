@@ -12,6 +12,67 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxHeaderFooterTests
 {
+    public static void DocxStaticForegroundDrawingsPaintBeforeBodyProse()
+    {
+        const string header = "HEADER TEXT", footer = "FOOTER TEXT", body = "VISIBLE BODY";
+        const string headerBox = "HEADER ART", footerBox = "FOOTER ART", bodyBox = "BODY ART";
+        var opaqueHeader = Box(headerBox, horizontalOffset: 10, verticalOffset: 10) with
+        {
+            TextBoxBackingFill = (new(238, 238, 238), 1d)
+        };
+        var settings = DocxPageSettings.Empty with
+        {
+            HeaderDistancePoints = 12d,
+            FooterDistancePoints = 12d,
+            HeaderBodyElementsByType = new Dictionary<string, IReadOnlyList<DocxBodyElement>> { ["default"] = [Paragraph(header)] },
+            FooterBodyElementsByType = new Dictionary<string, IReadOnlyList<DocxBodyElement>> { ["default"] = [Paragraph(footer)] },
+            HeaderFloatingDrawingsByType = new Dictionary<string, IReadOnlyList<DocxFloatingDrawing>> { ["default"] = [opaqueHeader] },
+            FooterFloatingDrawingsByType = new Dictionary<string, IReadOnlyList<DocxFloatingDrawing>>
+            {
+                ["default"] = [Box(footerBox, horizontalOffset: 200, verticalOffset: 245)]
+            }
+        };
+        var document = new DocxDocument(360d, 360d, 30d, 30d, 40d, 30d, settings, [], [], [], [Paragraph(body)])
+        {
+            FloatingDrawings = [Box(bodyBox, horizontalOffset: 200, verticalOffset: 40)]
+        };
+
+        foreach (var (mode, geometry) in new[]
+        {
+            (OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout),
+            (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+        })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            var page = renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            var frames = DocxNoteClippingTests.ReadPhysicalPaintFrames(page).ToArray();
+            var fill = DocxParagraphShadingTests.ReadRectangles(page.Content).Single(rect => rect.Color == "EEEEEE");
+            var ink = PortableRenderingTests.ReadPaintedSourceLabel(page, body)[0].Ink;
+            TestAssert.True(ink.X > fill.X && ink.X + ink.Width < fill.X + fill.Width &&
+                ink.Y > fill.Y && ink.Y + ink.Height < fill.Y + fill.Height, "The body ink lies inside the opaque header backing.");
+            int bodyPaint = PaintOffset(body);
+            TestAssert.True(PaintOffset(header) < fill.Position && fill.Position < PaintOffset(headerBox) &&
+                PaintOffset(headerBox) < bodyPaint && PaintOffset(footer) < PaintOffset(footerBox) &&
+                PaintOffset(footerBox) < bodyPaint && bodyPaint < PaintOffset(bodyBox),
+                "Each foreground float paints over its own story, and the body paints over the static stories.");
+
+            int PaintOffset(string label) => frames.Single(frame =>
+                DocxCommentsTests.ReadEmbeddedGlyphTextShows(new PdfPage(page.Width, page.Height, frame.Block, page.Fonts))
+                    .Any(show => show.Text.Trim() == label)).ContentOffset;
+        }
+
+        static DocxParagraphElement Paragraph(string label) => new(DocxTests.CreateDocxLayoutParagraph(label, 10d, 12d));
+
+        static DocxFloatingDrawing Box(string label, int horizontalOffset, int verticalOffset) =>
+            DocxTests.CreateFloatingTextBoxDrawing([Paragraph(label)]) with
+            {
+                HorizontalOffsetValue = (horizontalOffset * 12700).ToString(CultureInfo.InvariantCulture),
+                VerticalOffsetValue = (verticalOffset * 12700).ToString(CultureInfo.InvariantCulture),
+                ExtentCxValue = "1778000",
+                ExtentCyValue = "1270000"
+            };
+    }
+
     public static void DocxLayoutStageOwnsSelectedStaticHeaderFooterLines()
     {
         DocxParagraph header = new(

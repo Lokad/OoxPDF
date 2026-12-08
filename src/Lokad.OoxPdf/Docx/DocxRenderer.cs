@@ -1951,6 +1951,20 @@ internal sealed partial class DocxRenderer
             RenderLayoutItems(staticItems, graphics, pageImages, fontResources, markupContext, diagnosticSink,
                 pageNumber, layout.Pages.Count, cancellationToken, imageCache, ref imageIndex, navigation,
                 checkStaticText: true);
+            // Foreground drawings paint in front of their header or footer.
+            // Body content paints over the completed static story layer.
+            RenderFloatingDrawings(
+                drawingPages.Static.Get(pageIndex).Ahead,
+                graphics,
+                pageImages,
+                fontResources,
+                markupContext,
+                pageNumber,
+                layout.Pages.Count,
+                diagnosticSink,
+                cancellationToken,
+                imageCache, ref imageIndex,
+                navigation);
             RenderLayoutItems(layoutPage.Items, graphics, pageImages, fontResources, markupContext, diagnosticSink,
                 pageNumber, layout.Pages.Count, cancellationToken, imageCache, ref imageIndex, navigation,
                 bodyPartName: document.MainPartName);
@@ -2000,19 +2014,6 @@ internal sealed partial class DocxRenderer
                 cancellationToken,
                 imageCache, ref imageIndex,
                 navigation);
-            RenderFloatingDrawings(
-                drawingPages.Static.Get(pageIndex).Ahead,
-                graphics,
-                pageImages,
-                fontResources,
-                markupContext,
-                pageNumber,
-                layout.Pages.Count,
-                diagnosticSink,
-                cancellationToken,
-                imageCache, ref imageIndex,
-                navigation);
-
             IReadOnlyList<PdfLinkAnnotation> annotations = CreateHyperlinkAnnotations(
                 layoutPage, pageIndex, pageNumber, layout.Pages.Count, navigation.InlinePictures, staticItems, noteTables, navigation.DrawingUris);
             string content = graphics.ToString();
