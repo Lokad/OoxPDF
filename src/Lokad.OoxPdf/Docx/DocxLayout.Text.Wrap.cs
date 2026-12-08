@@ -155,7 +155,7 @@ internal sealed partial class DocxLayoutEngine
         int sourceStartOffset = 0, DocxParagraph? sourceParagraph = null, bool firstLineHasContent = false,
         IReadOnlyList<double>? followingIntervalWidths = null, bool allowEastAsianBreaks = true,
         IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false,
-        bool wrapDefaultTabsAtEdge = false, bool softBreaksUseFollowingInterval = false)
+        bool unobstructedBodyFlow = false, bool softBreaksUseFollowingInterval = false)
     {
         string text = string.Concat(spans.Select(span => span.Text));
         int lineIndex = 0;
@@ -182,7 +182,7 @@ internal sealed partial class DocxLayoutEngine
                 firstSegment && sourceStartOffset == 0 ? firstLineTabStops : null,
                 allowJustifiedSpaceCompression && sourceParagraph is { Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0 } &&
                 sourceParagraph.EffectiveProperties.Alignment == DocxTextAlignment.Justified,
-                wrapDefaultTabsAtEdge))
+                unobstructedBodyFlow))
             {
                 yielded = true;
                 if (fragments is not null)
@@ -243,8 +243,23 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<(int CharOffset, double Width)>? inlineImageWidths = null, DocxParagraph? sourceParagraph = null,
         bool firstLineHasContent = false, int fragmentsPerRow = 1, int firstInterval = 0, bool allowEastAsianBreaks = true,
         IReadOnlyList<DocxTabStop>? firstLineTabStops = null, bool allowJustifiedSpaceCompression = false,
-        bool wrapDefaultTabsAtEdge = false)
+        bool unobstructedBodyFlow = false)
     {
+        if (unobstructedBodyFlow && sourceParagraph is not null &&
+            (firstLineTabStops ?? tabStops).Any(stop => stop.Kind == DocxTabStopKind.Right) &&
+            text.AsSpan(segmentStart, segmentLength).Contains('\t') && DocxPlainBodyFrame.HasPlainTextContent(sourceParagraph))
+        {
+            int offset = FindOverwideRightTab(SliceTextSpans(spans, segmentStart, segmentLength),
+                maxWidth(firstInterval), fontSize, textMeasurer, firstLineTabStops ?? tabStops, defaultTabStopPoints,
+                cancellationToken);
+            if (offset >= 0)
+            {
+                int tab = segmentStart + offset;
+                // Retain the source character for slicing and range offsets. Measurement and paint skip its advance.
+                spans = [.. SliceTextSpans(spans, 0, tab), SliceTextSpans(spans, tab, 1)[0] with { IsCollapsedTab = true },
+                    .. SliceTextSpans(spans, tab + 1, text.Length - tab - 1)];
+            }
+        }
         // slice widths are memoized by text coordinates for this segment so
         // repeated measures of the same slice (whole-token checks, preferred/overwide
         // overlap, re-examined tokens) shape once. A slice value depends only on its
@@ -321,7 +336,7 @@ internal sealed partial class DocxLayoutEngine
         int lineIndex = firstInterval;
         bool canCompress = allowJustifiedSpaceCompression && fragmentsPerRow == 1 && imageOffsets.Length == 0 &&
             !segmentHasHiddenBreaks && !segmentHasDynamicFields;
-        bool canWrapDefaultTabs = wrapDefaultTabsAtEdge && fragmentsPerRow == 1 && imageOffsets.Length == 0 &&
+        bool canWrapDefaultTabs = unobstructedBodyFlow && fragmentsPerRow == 1 && imageOffsets.Length == 0 &&
             defaultTabStopPoints > 0d && tabStops.Count == 0 && firstLineTabStops is null or { Count: 0 } &&
             !segmentHasHiddenBreaks && !segmentHasDynamicFields &&
             sourceParagraph is { EffectiveProperties.Alignment: DocxTextAlignment.Left, ListLabel: null,
@@ -589,6 +604,34 @@ internal sealed partial class DocxLayoutEngine
             emergencyWordChains.Add(end, allowed);
             return allowed;
         }
+    }
+
+    private static int FindOverwideRightTab(IReadOnlyList<DocxTextSpan> spans, double availableWidth,
+        double fontSize, IDocxTextMeasurer textMeasurer, IReadOnlyList<DocxTabStop> stops, double defaultTab,
+        CancellationToken cancellationToken)
+    {
+        double advance = 0d;
+        foreach (DocxTabField field in SplitTabFields(spans))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (field.TabRun is null)
+            {
+                advance = MeasureTextFieldSpans(field.Spans, fontSize, textMeasurer).Width;
+                continue;
+            }
+            if (!FitsLineAdvance(advance, availableWidth)) break;
+
+            var stop = ResolveNextTabStop(advance, stops, defaultTab);
+            var (width, anchor) = MeasureTextFieldSpans(field.Spans, fontSize, textMeasurer,
+                alignDecimal: stop.Kind == DocxTabStopKind.Decimal);
+            var bounds = GetAlignedTabFieldBounds(stop, width, anchor);
+            // A right tab whose complete field starts before the line origin cannot align even on a fresh line.
+            if (stop.Kind == DocxTabStopKind.Right && bounds.Start < -LineFitRoundoff && FitsLineAdvance(bounds.End, availableWidth))
+                return field.TabOffset;
+            if (bounds.Start + LineFitRoundoff < advance) break;
+            advance = bounds.End;
+        }
+        return -1;
     }
 
     private static IReadOnlyList<DocxTextSpan>? CompressJustifiedSpaces(IReadOnlyList<DocxTextSpan> spans,

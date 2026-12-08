@@ -491,9 +491,10 @@ internal sealed partial class DocxLayoutEngine
         return c == ' ';
     }
 
-    private sealed class DocxTabField(DocxTextRun? tabRun)
+    private sealed class DocxTabField(DocxTextRun? tabRun, int tabOffset = -1)
     {
         public DocxTextRun? TabRun { get; } = tabRun;
+        public int TabOffset { get; } = tabOffset;
 
         public List<DocxTextSpan> Spans { get; } = [];
     }
@@ -503,8 +504,14 @@ internal sealed partial class DocxLayoutEngine
     private static IReadOnlyList<DocxTabField> SplitTabFields(IReadOnlyList<DocxTextSpan> spans)
     {
         var fields = new List<DocxTabField> { new(tabRun: null) };
+        int spanOffset = 0;
         foreach (DocxTextSpan span in spans)
         {
+            if (span.IsCollapsedTab)
+            {
+                spanOffset += span.Text.Length;
+                continue;
+            }
             int start = 0;
             for (int i = 0; i < span.Text.Length; i++)
             {
@@ -514,11 +521,12 @@ internal sealed partial class DocxLayoutEngine
                 }
 
                 AddTabFieldSpan(fields[^1], span, start, i);
-                fields.Add(new DocxTabField(span.StyleRun));
+                fields.Add(new DocxTabField(span.StyleRun, spanOffset + i));
                 start = i + 1;
             }
 
             AddTabFieldSpan(fields[^1], span, start, span.Text.Length);
+            spanOffset += span.Text.Length;
         }
 
         return fields;

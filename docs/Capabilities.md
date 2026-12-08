@@ -16,6 +16,10 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 
 ## DOCX
 
+In ordinary body flow, a complete right-tab field too wide to align before
+its stop falls back to wrapped prose without that tab's leader. Earlier
+fitting tabs keep their positions and leaders.
+
 | Area | Supported | Limits |
 | --- | --- | --- |
 | Text and lists | Styles, common formatting, Latin wrapping, line breaks between supported Han characters and precomposed Hangul syllables, tab positioning, dot, hyphen, middle-dot, underscore and heavy leaders before text, fitting terminal dot leaders and underscore signature lines in plain body paragraphs, numbering and section restarts | Word typography and leader glyph paint are approximate. A fitting center or right positional tab without a leader between plain text runs in a single-line header follows the printed margins. Other positional tabs fall back to a space. Phonetic guides keep their base text. Other trailing leaders, non-dot leaders in paragraphs with inline math or media, bar tab decorations and general complex-script shaping are unsupported. |

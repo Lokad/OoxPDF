@@ -772,7 +772,7 @@ internal sealed partial class DocxLayoutEngine
                 allowOverwideTokenBreaks: ShouldAllowCharacterLevelWordWrap(paragraph), dynamicFieldPageNumber: pageNumber,
                 cancellationToken: cancellationToken, inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, textSpans, fixedScale),
                 sourceParagraph: paragraph, firstLineTabStops: ResolveFirstLineHangingTabStops(paragraph, tabStops, fixedScale),
-                allowJustifiedSpaceCompression: allowJustifiedSpaceCompression, wrapDefaultTabsAtEdge: wrapDefaultTabsAtEdge).ToArray();
+                allowJustifiedSpaceCompression: allowJustifiedSpaceCompression, unobstructedBodyFlow: wrapDefaultTabsAtEdge).ToArray();
             // Keep admission consumes the same occupied picture lines as body
             // placement, including the maximum expansion of adjacent pictures.
             // Exact fallback overhangs retain their conservative admission until

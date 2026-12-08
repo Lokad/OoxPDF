@@ -3945,7 +3945,7 @@ internal sealed partial class DocxLayoutEngine
                         sourceStartOffset: sourceStart, sourceParagraph: paragraph, followingIntervalWidths: followingWidths,
                         firstLineTabStops: index == 0 ? firstLineTabs : null,
                         allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
-                        wrapDefaultTabsAtEdge: ResolveBodyWrapBands() is null,
+                        unobstructedBodyFlow: ResolveBodyWrapBands() is null,
                         softBreaksUseFollowingInterval: frame.SoftBreaksUseFollowingInterval);
                     lines = lines.Take(index).Concat(remaining).ToArray();
                     wrappedFrame = frame;

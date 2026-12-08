@@ -1,3 +1,4 @@
+using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Ooxml;
 using Lokad.OoxPdf.Pdf;
@@ -157,6 +158,59 @@ internal static class DocxTabCascadeTests
         static void AssertLeaderColor(string content, string color, bool expected) =>
             TestAssert.Equal(expected, content.Contains(color + " rg", StringComparison.Ordinal) ||
                 content.Contains(color + " RG", StringComparison.Ordinal));
+    }
+
+    public static void DocxOverwideBodyRightTabWrapsAllProseAndKeepsEarlierLeader()
+    {
+        string prefix = """
+            <w:pPr>
+              <w:tabs><w:tab w:val="left" w:leader="dot" w:pos="3000"/><w:tab w:val="right" w:leader="underscore" w:pos="8000"/></w:tabs>
+              <w:spacing w:before="0" w:after="0"/><w:jc w:val="both"/>
+            </w:pPr>
+            <w:r><w:t>Start</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t>middle</w:t></w:r>
+            """;
+        const string rightTab = """<w:r><w:rPr><w:color w:val="C00000"/></w:rPr><w:tab/></w:r>""";
+        string suffix = "then " + string.Concat(Enumerable.Repeat("some words ", 14)) + "to the end";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage fitting = Render("short end", true);
+            PdfPage longField = Render(suffix, true);
+            PdfPage withoutTab = Render(suffix, false);
+            TestAssert.Contains("0.753 0 0 rg", fitting.Content);
+            TestAssert.True(!longField.Content.Contains("0.753 0 0 rg", StringComparison.Ordinal),
+                "The overwide right field must drop its underscore leader.");
+            TestAssert.Equal(1, CountDashedStrokes(longField.Content));
+            TestAssert.Equal(withoutTab.Content, longField.Content);
+            var shows = DocxCommentsTests.ReadEmbeddedGlyphTextShows(longField, usePageCoordinates: true, honorActualText: true);
+            string visible = string.Concat(shows.Select(show => show.Text)).Replace(" ", string.Empty, StringComparison.Ordinal);
+            TestAssert.Equal(("Startmiddle" + suffix).Replace(" ", string.Empty, StringComparison.Ordinal), visible);
+            TestAssert.True(shows.Select(show => show.Y).Distinct().Count() >= 3, "The overwide field must wrap into body lines.");
+            TestAssert.True(diagnostics.All(item => item.Id != "DOCX_CLIPPED_BODY_TEXT"), "The reflowed prose must stay on the sheet.");
+
+            PdfPage Render(string field, bool includeRightTab)
+            {
+                var parts = new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = $"""
+                        <w:document xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:body>
+                          <w:p>{prefix}{(includeRightTab ? rightTab : string.Empty)}<w:r><w:t>{field}</w:t></w:r></w:p>
+                          <w:sectPr><w:pgSz w:w="12240" w:h="15840"/>
+                            <w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/>
+                          </w:sectPr>
+                        </w:body></w:document>
+                        """
+                };
+                using var input = TestFixtures.CreateZipPackage(parts);
+                using var package = OoxPackage.Open(input, default);
+                var document = new DocxReader().Read(package, diagnostics.Add, default, mode);
+                var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, mode == OoxPdfDocxMarkupMode.Final
+                    ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+                return renderer.RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            }
+        }
     }
 
     public static void DocxTerminalBodyTabLeadersPreserveAlignedTextAndFollowingSoftBreakLine()

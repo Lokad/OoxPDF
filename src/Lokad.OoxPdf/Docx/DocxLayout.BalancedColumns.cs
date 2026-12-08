@@ -50,7 +50,7 @@ internal sealed partial class DocxLayoutEngine
             ShouldAllowCharacterLevelWordWrap(paragraph), pageNumber, token,
             inlineImageWidths: ResolveInlineImageWrapWidths(paragraph, spans, scale),
             sourceStartOffset: sourceStartOffset, sourceParagraph: paragraph, firstLineTabStops: firstLineTabs,
-            allowJustifiedSpaceCompression: justifySpaces, wrapDefaultTabsAtEdge: unobstructed).ToArray();
+            allowJustifiedSpaceCompression: justifySpaces, unobstructedBodyFlow: unobstructed).ToArray();
     }
 
     private static DocxBalancedColumnPlan? MeasureBalancedColumnPlan(IReadOnlyList<DocxBodyElement> elements,

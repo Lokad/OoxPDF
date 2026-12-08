@@ -261,6 +261,7 @@ internal sealed record DocxTextSpan(
 {
     // Layout-only marker; never part of the source prose or emitted text.
     public bool IsInlineObjectMarker { get; init; }
+    public bool IsCollapsedTab { get; init; }
     public int SourceInlineItemIndex { get; init; } = -1;
     public double SpaceAdvanceAdjustment { get; init; }
 }
