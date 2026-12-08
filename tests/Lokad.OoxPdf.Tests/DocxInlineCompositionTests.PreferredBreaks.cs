@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Docx;
@@ -225,7 +226,14 @@ internal static partial class DocxInlineCompositionTests
                 foreach (string leader in leaders)
                 {
                     PdfPage actual = PaintPictureTabField(renderer, mode, alignment, ["12.34"], body, leader: leader);
-                    TestAssert.Equal(control.Content, actual.Content);
+                    string paint = actual.Content;
+                    if (leader == "dot")
+                    {
+                        const string dottedStroke = @"(?m)^q\r?\n[0-9. ]+ (?:G|RG)\r?\n1 J\r?\n[0-9.]+ w\r?\n\[[0-9. ]+\] 0 d\r?\n[-0-9. ]+ m\r?\n[-0-9. ]+ l\r?\nS\r?\nQ\r?\n";
+                        var stroke = Regex.Matches(paint, dottedStroke).Cast<Match>().Single();
+                        paint = paint.Remove(stroke.Index, stroke.Length);
+                    }
+                    TestAssert.Equal(control.Content, paint);
                     TestAssert.Equal(rule, ReadPictureFractionRule(actual));
                     TestAssert.Equal(picture, ReadPaintedPictureFrame(actual));
                 }
