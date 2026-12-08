@@ -258,10 +258,17 @@ internal sealed partial class DocxRenderer
             graphics.SaveState();
             graphics.Transform(borderScale, 0d, 0d, borderScale, borderOriginX, borderOriginY);
         }
-        RowPairBorderPlan? sharedBorderPlan = RowPairBorderPlan.TryBuild(borderRow, borderNextRow, cancellationToken);
-        bool hasPreviousRow = previousRow is not null, hasNextRow = nextRow is not null;
-        RenderTableRowBorders(borderRow, hasPreviousRow, hasNextRow, graphics, cancellationToken, sharedBorderPlan);
-        RenderTableBorderJunctions(borderRow, hasPreviousRow, hasNextRow, graphics, cancellationToken, sharedBorderPlan);
+        if (row.Table.SeparatedBorder is { } separation)
+        {
+            RenderSeparatedTableRowBorders(borderRow, separation, graphics, cancellationToken);
+        }
+        else
+        {
+            RowPairBorderPlan? sharedBorderPlan = RowPairBorderPlan.TryBuild(borderRow, borderNextRow, cancellationToken);
+            bool hasPreviousRow = previousRow is not null, hasNextRow = nextRow is not null;
+            RenderTableRowBorders(borderRow, hasPreviousRow, hasNextRow, graphics, cancellationToken, sharedBorderPlan);
+            RenderTableBorderJunctions(borderRow, hasPreviousRow, hasNextRow, graphics, cancellationToken, sharedBorderPlan);
+        }
         if (scaleBorders) graphics.RestoreState();
         RenderTableRowMarkupIndicators(row, graphics, markupContext);
 

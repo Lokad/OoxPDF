@@ -368,6 +368,12 @@ internal sealed record DocxTableRowLayout(
 // later physical projections reuse them rather than measuring source blocks again.
 internal sealed record DocxTableRowMeasurement(DocxTableRow Source, IReadOnlyList<double> CellContentHeights);
 
+internal readonly record struct DocxSeparatedTableBorder(DocxTableCellBorder Rule, double Width, double CellSpacing)
+{
+    public double SideInset => 2d * CellSpacing + Width / 2d;
+    public double CellGap => 2d * CellSpacing + Width;
+}
+
 internal sealed record DocxTableLayoutContext(
     int TableIndex,
     int SourceBlockIndex,
@@ -400,6 +406,7 @@ internal sealed record DocxTableLayoutContext(
     public IReadOnlyDictionary<DocxTableCell, double> AdmittedMergeSpanHeights { get; init; } =
         new Dictionary<DocxTableCell, double>(ReferenceEqualityComparer.Instance);
     public IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? CellWrapClearances { get; init; }
+    public DocxSeparatedTableBorder? SeparatedBorder { get; init; }
 }
 
 internal sealed record DocxTableCellLayout(

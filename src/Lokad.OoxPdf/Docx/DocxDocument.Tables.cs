@@ -38,6 +38,7 @@ internal sealed record DocxTable(
     public bool HasTextRelativeVerticalPosition { get; init; }
     public bool IsRaisedTextRelativeFloat { get; init; }
     public DocxPageTablePosition? PagePosition { get; init; }
+    public DocxTableCellBorder? UniformOuterBorder { get; init; }
 
     public double? ResolveCellSpacing(DocxTableRow row) => row.CellSpacingOverridePoints ?? CellSpacingPoints;
 
@@ -306,6 +307,10 @@ internal sealed record DocxTableCellConditionalFormat(
 internal sealed record DocxTableCellBorder(string Edge, string? Value, string? Color, string? SizeValue)
 {
     public bool UseDoubleBandWidth { get; init; }
+
+    public bool HasSameStroke(DocxTableCellBorder? other) =>
+        other is not null && Value == other.Value && Color == other.Color && SizeValue == other.SizeValue &&
+        UseDoubleBandWidth == other.UseDoubleBandWidth;
 }
 
 internal sealed record DocxTableCellMargins(

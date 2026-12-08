@@ -132,6 +132,7 @@ internal sealed partial class DocxReader
         var rows = new List<DocxTableRow>();
         HashSet<(long Column, int Span)>? previousMerges = null;
         HashSet<(long Column, int Span)>? currentMerges = null;
+        DocxTableCellBorder? uniformOuterBorder = null;
         bool inHeaderGroup = true;
         int rowIndex = 0;
         for (int sourceIndex = 0; sourceIndex < parts.Length; sourceIndex++)
@@ -145,6 +146,12 @@ internal sealed partial class DocxReader
             var leadingBookmarks = part.LeadingBookmarks;
             DocxTableCellMargins partMargins = ReadDefaultCellMargins(part.Properties);
             IReadOnlyList<DocxTableCellBorder> partBorders = ReadTableBorders(part.Properties, styles.RunThemeColors);
+            if (!hasJoinedFragments && part.Rows.Length == 1 &&
+                ReadTableCellSpacingPoints(tableCellSpacing) is > 0d &&
+                DocxTableBorderGeometry.Find(partBorders, "top") is { Value: "single" } top &&
+                new[] { "left", "right", "bottom", "insideV" }.All(edge =>
+                    top.HasSameStroke(DocxTableBorderGeometry.Find(partBorders, edge))))
+                uniformOuterBorder = top;
             ReadOnlyMemory<DocxTableColumnBookmark> carriedBookmarks = default;
             Dictionary<string, int>? columnBookmarkEndRows = null;
             for (int partRowIndex = 0; partRowIndex < part.Rows.Length; partRowIndex++)
@@ -528,6 +535,7 @@ internal sealed partial class DocxReader
         {
             Revisions = tableRevisions,
             Alignment = alignment,
+            UniformOuterBorder = uniformOuterBorder,
             HasFloatingPosition = HasTablePosition(tableProperties),
             IsRaisedTextRelativeFloat = !hasJoinedFragments && tableRevisions.Count == 0 &&
                 position is { HasElements: false } && string.IsNullOrWhiteSpace(position.Value) &&

@@ -1142,6 +1142,92 @@ internal static class DocxTablesLayoutTests
         TestAssert.Equal(60d, row.Cells[1].Width);
     }
 
+    public static void DocxSeparatedTableBordersShareCellGeometryAndPageAdmission()
+    {
+        var measurer = new DocxTests.FamilyWidthTextMeasurer();
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        const double borderWidth = .48d;
+        const double gap = 4.48d;
+        foreach (var (type, value, extraWidth) in new[] { ("auto", "0", 12d), ("dxa", "2000", 0d), ("pct", "2500", 0d) })
+        {
+            var ordinary = Layout(Read(type, value, 0)).Pages[0].Items.OfType<DocxTableRowLayout>().Single();
+            var document = Read(type, value, 40);
+            var page = Layout(document).Pages.Single();
+            var row = page.Items.OfType<DocxTableRowLayout>().Single();
+            var first = row.Cells[0];
+            var last = row.Cells[1];
+            TestAssert.Equal(gap, Math.Round(row.Y + row.Height - first.Y - first.Height, 6));
+            TestAssert.Equal(gap, Math.Round(first.Y - row.Y, 6));
+            TestAssert.Equal(gap, Math.Round(last.X - first.X - first.Width, 6));
+            TestAssert.Equal(extraWidth, Math.Round(row.Table.ResolvedTableWidth - ordinary.Table.ResolvedTableWidth, 6));
+            TestAssert.Equal(2d * gap, Math.Round(row.Height - ordinary.Height, 6));
+            TestAssert.Equal(gap, Math.Round(ordinary.Cells[0].TextLines[0].BaselineY - first.TextLines[0].BaselineY, 6));
+            TestAssert.Equal("Left", first.TextLines[0].Text);
+            TestAssert.Equal("Right", last.TextLines[0].Text);
+
+            var rendered = new DocxRenderer(resolver, OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            var strips = Regex.Matches(rendered.Content, @"(?m)^[\d.]+ ([\d.]+) [\d.]+ 0\.48 re f\b")
+                .Select(match => double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)).ToArray();
+            TestAssert.Equal(8, strips.Length);
+            TestAssert.Equal(4, strips.Distinct().Count());
+            TestAssert.True(strips.All(y => strips.Count(other => other == y) == 2),
+                "Each horizontal layer paints once per cell interval.");
+            TestAssert.True(first.X > row.Table.TableX + borderWidth, "The cell begins inside the outside rule.");
+        }
+
+        var zero = Layout(Read("auto", "0", 0, pageHeight: 720, preceding: true));
+        TestAssert.Equal(1, zero.Pages[0].Items.OfType<DocxTableRowLayout>().Count());
+        var spaced = Layout(Read("auto", "0", 40, pageHeight: 720, preceding: true));
+        TestAssert.True(!spaced.Pages[0].Items.OfType<DocxTableRowLayout>().Any(),
+            "The border clearance participates in row admission.");
+        TestAssert.Equal(1, spaced.Pages[1].Items.OfType<DocxTableRowLayout>().Single().FragmentCount);
+        var tooShort = Layout(Read("auto", "0", 40, pageHeight: 580));
+        TestAssert.True(tooShort.Pages[0].Items.OfType<DocxTableRowLayout>().Single().Table.SeparatedBorder is null,
+            "A row without room for the perimeter falls back to the existing cell flow.");
+
+        DocxLayout Layout(DocxDocument document) => new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(document, measurer, CancellationToken.None);
+
+        static DocxDocument Read(string widthType, string width, int spacing, int pageHeight = 6000, bool preceding = false)
+        {
+            string borders = string.Concat(new[] { "top", "left", "bottom", "right", "insideH", "insideV" }
+                .Select(edge => $"""<w:{edge} w:val="single" w:sz="4" w:color="000000"/>"""));
+            string body = $"""
+                {(preceding ? Paragraph("Before") : "")}
+                <w:tbl><w:tblPr><w:tblW w:w="{width}" w:type="{widthType}"/>
+                  <w:tblCellSpacing w:w="{spacing}" w:type="dxa"/><w:tblBorders>{borders}</w:tblBorders>
+                </w:tblPr><w:tblGrid><w:gridCol w:w="800"/><w:gridCol w:w="1200"/></w:tblGrid>
+                  <w:tr>
+                    <w:tc><w:tcPr><w:tcW w:w="800" w:type="dxa"/></w:tcPr>{Paragraph("Left")}</w:tc>
+                    <w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/></w:tcPr>{Paragraph("Right")}</w:tc>
+                  </w:tr>
+                </w:tbl>{Paragraph("After")}
+                """;
+            var parts = new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/document.xml"] = $"""
+                    <w:document xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:body>{body}
+                      <w:sectPr><w:pgSz w:w="4200" w:h="{pageHeight}"/>
+                        <w:pgMar w:top="100" w:bottom="100" w:left="100" w:right="100"/>
+                      </w:sectPr>
+                    </w:body></w:document>
+                    """
+            };
+            string path = TestFixtures.WriteTempPackage(".docx", parts);
+            try { return DocxTests.ReadDocx(path, OoxPdfDocxMarkupMode.Final); }
+            finally { File.Delete(path); }
+        }
+
+        static string Paragraph(string text) => $"""
+            <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:lineRule="exact" w:line="240"/></w:pPr>
+              <w:r><w:t>{text}</w:t></w:r>
+            </w:p>
+            """;
+    }
+
     public static void DocxTableLayoutStageBuildsParagraphTextLinesInsideCells()
     {
         string arial = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "arial.ttf");

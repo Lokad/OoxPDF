@@ -15,6 +15,40 @@ namespace Lokad.OoxPdf.Docx;
 // and merge-visibility predicates.
 internal sealed partial class DocxRenderer
 {
+    private static void RenderSeparatedTableRowBorders(DocxTableRowLayout row, DocxSeparatedTableBorder border,
+        PdfGraphicsBuilder graphics, CancellationToken cancellationToken)
+    {
+        double width = border.Width;
+        double half = width / 2d;
+        double left = row.Cells[0].X - border.SideInset;
+        var last = row.Cells[^1];
+        double right = last.X + last.Width + border.SideInset;
+        RgbColor color = ReadColor(border.Rule.Color);
+        graphics.SetFillRgb(color.Red, color.Green, color.Blue);
+        graphics.FillRectangle(left - half, row.Y, width, row.Height);
+        graphics.FillRectangle(right - half, row.Y, width, row.Height);
+        for (int index = 0; index < row.Cells.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var cell = row.Cells[index];
+            double cellRight = cell.X + cell.Width;
+            DrawHorizontal(cell.X + half, cellRight - half, cell.Y, cell.Height);
+            graphics.FillRectangle(cell.X - half, cell.Y, width, cell.Height);
+            graphics.FillRectangle(cellRight - half, cell.Y, width, cell.Height);
+            // The outside strips meet the center of the grid gap. Each
+            // cell ring has its own continuous top and bottom edges.
+            double divider = index + 1 == row.Cells.Count ? right : (cellRight + row.Cells[index + 1].X) / 2d;
+            DrawHorizontal(left + half, divider - half, row.Y, row.Height);
+            left = divider;
+        }
+
+        void DrawHorizontal(double x, double end, double y, double height)
+        {
+            graphics.FillRectangle(x, y, end - x, width);
+            graphics.FillRectangle(x, y + height - width, end - x, width);
+        }
+    }
+
     private static void RenderTableRowBorders(
         DocxTableRowLayout row,
         bool hasPreviousRow,
