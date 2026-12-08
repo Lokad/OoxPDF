@@ -2614,6 +2614,50 @@ internal sealed partial class DocxLayoutEngine
                 ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, fixedScale);
         }
 
+        double[]? ResolveAutoFitWidthsFromCells(int columnCount)
+        {
+            if (table is not { LayoutValue: null or "autofit", HasExplicitGrid: true, HasFloatingPosition: false,
+                    EffectivePreferredWidth: (DocxTableWidthKind.Auto, not > 0d) } ||
+                !string.Equals(table.PreferredWidthType, "auto", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            var widths = new double[columnCount];
+            foreach (var row in table.Rows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (row.GridBefore != 0 || row.HasHorizontalMerge || row.Cells.Count != columnCount ||
+                    table.ResolveCellSpacing(row) is > 0d) return null;
+
+                for (int column = 0; column < columnCount; column++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var cell = row.Cells[column];
+                    if (cell is not { GridSpan: 1, HasVerticalMerge: false, NoWrapAffectsLayout: false,
+                            PreferredWidthKind: DocxTableWidthKind.Dxa or DocxTableWidthKind.Auto }) return null;
+                    if (cell.PreferredWidthKind == DocxTableWidthKind.Dxa && cell.PreferredWidthPoints is > 0d and double preferred)
+                        widths[column] = Math.Max(widths[column], preferred * fixedScale);
+                }
+            }
+            if (widths.Any(width => width <= 0d) || widths.Sum() > tableAvailableWidth) return null;
+
+            // A fitting automatic table uses the largest declared cell
+            // preference in each track. Grow a track only for content that
+            // cannot wrap inside that width, including its actual edge insets.
+            for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
+            {
+                var row = table.Rows[rowIndex];
+                var rowPage = ResolveTableHeaderPageNumber(rowIndex, pageNumber, headerSourcePages);
+                for (int column = 0; column < columnCount; column++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (MeasureDonorWidth(row.Cells[column], rowPage, textMeasurer) is not double minimum)
+                        return null;
+                    widths[column] = Math.Max(widths[column], minimum);
+                }
+            }
+            return widths.Sum() <= tableAvailableWidth ? widths : null;
+        }
+
         IReadOnlyList<double> GetEffectiveTableColumnWidths(double preferredTableWidth)
         {
             int columnCount = table.ColumnWidthsPoints.Count;
@@ -2623,6 +2667,12 @@ internal sealed partial class DocxLayoutEngine
                 return inferredColumnCount > 0
                     ? Enumerable.Repeat(preferredTableWidth / inferredColumnCount, inferredColumnCount).ToArray()
                     : gridPoints;
+            }
+
+            if (ResolveAutoFitWidthsFromCells(columnCount) is { } authoredWidths)
+            {
+                targetTableWidth = authoredWidths.Sum();
+                return authoredWidths;
             }
 
             double?[] preferredWidths = new double?[columnCount];

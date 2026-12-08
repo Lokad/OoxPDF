@@ -760,6 +760,58 @@ internal static class DocxTablesLayoutTests
         TestAssert.True(Math.Abs(row.Cells[1].Width - 144d) < 1d, "Auto-layout columns should share width by content. Width1=" + row.Cells[1].Width.ToString(CultureInfo.InvariantCulture));
     }
 
+    public static void DocxAutomaticTableWidthCombinesCellPreferencesAndIntrinsicMinima()
+    {
+        const string longToken = "ABCDEFGHIJK";
+        var first = new DocxTableRow([Cell("First", 36), Cell("Left", 24)], null);
+        var second = new DocxTableRow([Cell("Next", 26), Cell("Right", 44)], null);
+        var widerSecond = second with { Cells = [Cell(longToken, 26), second.Cells[1]] };
+        var filler = new DocxTableRow([Cell("A B", null), Cell("C D", null)], null);
+
+        foreach (string? mode in new string?[] { null, "autofit" })
+        {
+            var table = new DocxTable(mode, [72d, 90d], [first, second])
+            {
+                PreferredWidthType = "auto",
+                PreferredWidthValue = "0"
+            };
+            AssertColumns(Layout(table), 36d, 44d);
+            AssertColumns(Layout(table with { Rows = [second, first] }), 36d, 44d);
+            AssertColumns(Layout(table with { Rows = [first, widerSecond] }), 59d, 44d);
+
+            var withFiller = Layout(table with { Rows = [first, widerSecond, filler] });
+            TestAssert.Equal(3, withFiller.Length);
+            AssertColumns(withFiller, 59d, 44d);
+            TestAssert.True(withFiller[1].Cells[0].TextLines.Any(line => line.Text.Contains(longToken, StringComparison.Ordinal)),
+                "The wider track keeps the complete unbroken token in its authored row and cell.");
+
+            var fixedTableWidth = table with { PreferredWidthPoints = 120d, PreferredWidthType = "dxa", PreferredWidthValue = "2400" };
+            AssertColumns(Layout(fixedTableWidth), 72d, 48d);
+        }
+
+        static DocxTableCell Cell(string text, int? points) => new([DocxTests.CreateDocxLayoutParagraph(text, 10d, 12d)],
+            null, null, null, null, [], DocxTableCellMargins.Empty with { LeftPoints = 2d, RightPoints = 2d },
+            PreferredWidthPoints: points,
+            PreferredWidthValue: ((points ?? 0) * 20).ToString(CultureInfo.InvariantCulture),
+            PreferredWidthType: points.HasValue ? "dxa" : "auto");
+
+        static DocxTableRowLayout[] Layout(DocxTable table) => new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]), new DocxTests.FamilyWidthTextMeasurer(), default)
+            .Pages.Single().Items.OfType<DocxTableRowLayout>().ToArray();
+
+        static void AssertColumns(DocxTableRowLayout[] rows, double left, double right)
+        {
+            TestAssert.True(rows.Length > 0, "The table has at least one placed row.");
+            foreach (var row in rows)
+            {
+                TestAssert.Equal(2, row.Cells.Count);
+                TestAssert.True(Math.Abs(row.Cells[0].Width - left) < .001d && Math.Abs(row.Cells[1].Width - right) < .001d,
+                    $"Expected {left}pt and {right}pt columns. Actual widths were {row.Cells[0].Width}pt and {row.Cells[1].Width}pt.");
+                TestAssert.True(Math.Abs(row.Cells[1].X - row.Cells[0].X - left) < .001d, "Each row uses the same resolved track boundary.");
+            }
+        }
+    }
+
     public static void DocxAutoFitTableMeasuresZeroAdvanceFallbackOncePerGrid()
     {
         const int rowCount = 12;
