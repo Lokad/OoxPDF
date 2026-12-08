@@ -32,7 +32,8 @@ internal sealed partial class DocxReader
         bool continuesAfterBreak = false,
         bool retainEmptyColumnMark = false,
         bool retainUnmatchedCommentStarts = false,
-        IReadOnlyList<XElement>? leadingInlineCommentBoundaries = null)
+        IReadOnlyList<XElement>? leadingInlineCommentBoundaries = null,
+        Action? reportUnsupportedInlineRectangleEffect = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         XElement? paragraphProperties = paragraph.Element(WordprocessingNamespace + "pPr");
@@ -1115,7 +1116,9 @@ internal sealed partial class DocxReader
             bool hasComplexFieldMarkup = run.Elements().Any(IsComplexFieldMarkupElement);
             HashSet<XElement>? fieldPictureChildren = null;
             RunDrawings runDrawings = ReadRunDrawings(run, currentSourceRunIndex, resolvedRun, revision,
-                hasComplexFieldMarkup ? RecordPictureChild : null);
+                hasComplexFieldMarkup ? RecordPictureChild : null,
+                reportUnsupportedInlineRectangleEffect is not null && !hasComplexFieldMarkup && CurrentComplexField() is null
+                    ? reportUnsupportedInlineRectangleEffect : null);
             if (runDrawings.TextBoxes.Count != 0) EnsureInlineContent();
             if (resolvedRun.Hidden != true && revision is null && !hasComplexFieldMarkup && CurrentComplexField() is null &&
                 ReferenceEquals(run.Parent, paragraph) && paragraph.Parent?.Name == WordprocessingNamespace + "body" &&
@@ -1260,12 +1263,12 @@ internal sealed partial class DocxReader
         }
 
         RunDrawings ReadRunDrawings(XElement run, int index, DocxResolvedRunProperties properties, DocxRevisionInfo? revision,
-            Action<XElement>? recordPictureSource = null)
+            Action<XElement>? recordPictureSource = null, Action? reportRectangleEffect = null)
         {
             if (properties.Hidden != true)
                 return ReadInlineDrawings(run, styles, numbering, documentSettings, package, relationships,
                     markupMode, revision, cancellationToken, index, properties.BaselinePositionPoints.GetValueOrDefault(),
-                    recordPictureSource);
+                    recordPictureSource, reportRectangleEffect);
             foreach (var inline in EnumerateRunOwnedDrawings(run, WordprocessingDrawingNamespace + "inline", cancellationToken))
                 hiddenDrawingEquationSourceCount += InspectEquationSources(inline, markupMode, cancellationToken).Count;
             foreach (var textBox in EnumerateRunOwnedDrawings(run, VmlNamespace + "textbox", cancellationToken))

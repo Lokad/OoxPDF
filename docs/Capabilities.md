@@ -104,6 +104,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
   Eligible fixed text-relative frames reserve their authored height when text
   wraps above and below them. Side-wrapped frames can move with a plain
   following paragraph to the next column on the same page.
+  An otherwise supported direct inline rectangle in body text is omitted
+  with `DOCX_UNSUPPORTED_INLINE_RECTANGLE_EFFECT` when it has an unsupported
+  DrawingML effect list.
 - Direct table properties override styles. The first row can supply preferred
   width, indent and layout to a standalone table. Supported rows and nested
   tables continue at measured boundaries. A height without a rule is a minimum.

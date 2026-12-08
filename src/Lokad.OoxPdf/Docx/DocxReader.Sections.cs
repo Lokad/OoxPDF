@@ -223,7 +223,8 @@ internal sealed partial class DocxReader
         CancellationToken cancellationToken,
         int sourceRunIndex,
         double baselinePositionPoints,
-        Action<XElement>? recordSource)
+        Action<XElement>? recordSource,
+        Action? reportUnsupportedRectangleEffect)
     {
         List<DocxInlineImage>? images = null;
         List<DocxInlineTextBox>? textBoxes = null;
@@ -244,8 +245,11 @@ internal sealed partial class DocxReader
             textBoxContent ??= EnumerateDrawingOwnedElements(inline, WordprocessingNamespace + "txbxContent", cancellationToken).FirstOrDefault();
             if (textBoxContent is null)
             {
-                if (ReadInlineWpsRectangle(inline, run, styles.RunThemeColors, revision, cancellationToken) is { } rectangle)
+                if (ReadInlineWpsRectangle(inline, run, styles.RunThemeColors, revision, cancellationToken,
+                        out bool rejectedByEffects) is { } rectangle)
                     AddImage(inline, rectangle);
+                else if (rejectedByEffects)
+                    reportUnsupportedRectangleEffect?.Invoke();
                 continue;
             }
 
@@ -322,9 +326,11 @@ internal sealed partial class DocxReader
     }
 
     private static DocxInlineImage? ReadInlineWpsRectangle(XElement inline, XElement run,
-        IReadOnlyDictionary<string, string>? themeColors, DocxRevisionInfo? revision, CancellationToken token)
+        IReadOnlyDictionary<string, string>? themeColors, DocxRevisionInfo? revision, CancellationToken token,
+        out bool rejectedByEffects)
     {
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace, wps = WordprocessingShapeNamespace;
+        rejectedByEffects = false;
         if (inline.Parent is not { } drawing || drawing.Name != w + "drawing" || !ReferenceEquals(drawing.Parent, run) ||
             DocxSourceXml.FindInlineSourceOwner(run, token, includeFieldResults: true) is not { } paragraph ||
             paragraph.Name != w + "p" ||
@@ -337,10 +343,17 @@ internal sealed partial class DocxReader
         var extent = inline.Element(wp + "extent");
         long width = OoxXml.ReadOptionalLong(extent, "cx", 0), height = OoxXml.ReadOptionalLong(extent, "cy", 0);
         if (width <= 0 || height <= 0 ||
-            ReadPlainWpsRectangle(inline, themeColors, allowsImplicitNoLine: false, allowsPlainBodyProperties: true) is not { } rectangle ||
+            ReadPlainWpsRectangle(inline, themeColors, allowsImplicitNoLine: false, allowsPlainBodyProperties: true,
+                out bool hasUnsupportedEffects) is not { } rectangle ||
             rectangle.Owner.Elements().Any(child => child.Name != wps + "spPr" && child.Name != wps + "bodyPr" &&
                 child.Name != wps + "cNvSpPr"))
             return null;
+
+        if (hasUnsupportedEffects)
+        {
+            rejectedByEffects = true;
+            return null;
+        }
 
         return new DocxInlineImage(OoxUnits.EmuToPoints(width), OoxUnits.EmuToPoints(height), string.Empty, null, null)
             { InlineRectangleFill = rectangle.Fill, Revisions = RevisionList(revision) };

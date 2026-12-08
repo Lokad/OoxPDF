@@ -2754,6 +2754,8 @@ internal static class DocxGlyphlessAnchorTests
         const string loweredStyle = """<w:rStyle w:val="Lowered"/>""";
         const string neutral = """<w:position w:val="0"/>""";
         const string fillPattern = @"(?m)^([\d.]+) ([\d.]+) 24 24 re f\r?$";
+        const string activeEffects = """<a:effectLst><a:glow rad="12700"><a:srgbClr val="0000FF"/></a:glow></a:effectLst>""";
+        const string effectWarning = "DOCX_UNSUPPORTED_INLINE_RECTANGLE_EFFECT";
         var resolver = new PortableRenderingTests.PinnedResolver();
         foreach (var (mode, geometry) in Views())
         {
@@ -2790,19 +2792,36 @@ internal static class DocxGlyphlessAnchorTests
             foreach (string label in new[] { "AfterBoth", "Following" })
                 TestAssert.Equal(FindLabel(withoutFirst, label), FindLabel(hiddenFirst, label));
 
-            TestAssert.Equal(page.Content, Render(Shape(10, effects: "<a:effectLst/>") + secondRectangle).Single().Content);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            TestAssert.Equal(page.Content, Render(Shape(10, effects: "<a:effectLst/>") + secondRectangle,
+                diagnosticSink: diagnostics.Add).Single().Content);
+            TestAssert.Equal(0, diagnostics.Count(diagnostic => diagnostic.Id == effectWarning));
             foreach (string effects in new[]
             {
-                """<a:effectLst><a:glow rad="12700"><a:srgbClr val="0000FF"/></a:glow></a:effectLst>""",
+                activeEffects,
                 """<a:effectLst unknown="0"/>""",
                 "<a:effectLst/><a:effectLst/>"
             })
             {
-                var fallback = Render(Shape(10, effects: effects) + secondRectangle);
+                diagnostics.Clear();
+                var fallback = Render(Shape(10, effects: effects) + secondRectangle, diagnosticSink: diagnostics.Add);
                 TestAssert.Equal(remainingFill.Value, Regex.Matches(fallback.Single().Content, fillPattern).Single().Value);
                 foreach (string label in new[] { "AfterBoth", "Following" })
                     TestAssert.Equal(FindLabel(withoutFirst, label), FindLabel(fallback, label));
+                var warnings = diagnostics.Where(diagnostic => diagnostic.Id == effectWarning).ToArray();
+                TestAssert.Equal(effects == activeEffects ? 1 : 0, warnings.Length);
+                if (effects == activeEffects)
+                {
+                    TestAssert.Equal("/word/document.xml", warnings[0].PartName);
+                    TestAssert.Equal("Ignored", warnings[0].Fallback);
+                    TestAssert.Equal(OoxPdfSeverity.Warning, warnings[0].Severity);
+                }
             }
+            CheckQuietFallback(Shape(10, hidden: "true", effects: activeEffects));
+            CheckQuietFallback(Shape(10, format: "<w:vanish/>", effects: activeEffects));
+            CheckQuietFallback(Shape(10, rotation: "5400000", effects: activeEffects));
+            if (mode == OoxPdfDocxMarkupMode.Final)
+                CheckQuietFallback($"""<w:del w:id="1" w:author="Editor">{Shape(10, effects: activeEffects)}</w:del>""");
 
             var inherited = Render(Shape(10, format: raisedStyle) + Text("Between") + Shape(-30, format: loweredStyle));
             TestAssert.Equal(page.Content, inherited.Single().Content);
@@ -2837,10 +2856,19 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.DoesNotContain("24 24 re f", rejected.Single().Content);
             TestAssert.Equal(FindLabel(rejected, "Following"), FindLabel(pages, "Following"));
 
-            PdfPage[] Render(string inline, string direction = "") => RenderFrameBody(
+            void CheckQuietFallback(string inline)
+            {
+                diagnostics.Clear();
+                var fallback = Render(inline + secondRectangle, diagnosticSink: diagnostics.Add);
+                TestAssert.Equal(0, diagnostics.Count(diagnostic => diagnostic.Id == effectWarning));
+                TestAssert.Equal(remainingFill.Value, Regex.Matches(fallback.Single().Content, fillPattern).Single().Value);
+                TestAssert.Equal(FindLabel(withoutFirst, "Following"), FindLabel(fallback, "Following"));
+            }
+
+            PdfPage[] Render(string inline, string direction = "", Action<OoxPdfDiagnostic>? diagnosticSink = null) => RenderFrameBody(
                 $"<w:p><w:pPr>{direction}{RectangleOwnerSpacing(24)}</w:pPr>" + Text("BeforeBoth") + inline + Text("AfterBoth") +
                 "</w:p>" + Paragraph("Following", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry,
-                runStyles: styles);
+                diagnosticSink: diagnosticSink, runStyles: styles);
         }
 
         static string Text(string value) => $"<w:r><w:t>{value}</w:t></w:r>";

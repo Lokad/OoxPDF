@@ -23,7 +23,8 @@ internal sealed partial class DocxReader
         CancellationToken cancellationToken,
         RelatedStoryPartCache storyCache,
         Dictionary<XElement, int>? floatingBlocks,
-        bool projectCommentSelections)
+        bool projectCommentSelections,
+        Action? reportUnsupportedInlineRectangleEffect)
     {
             void AddImplicitTerminalTableParagraph(List<DocxBodyElement> elements)
             {
@@ -259,7 +260,8 @@ internal sealed partial class DocxReader
                     flowFields.Count == 0 && !canConsumeStyleSeparator && FindMergePredecessor(elements, mergeDeletedMarks) is null;
                 DocxParagraph? paragraph = ReadParagraph(element, styles, numbering, numberingCounters, package, relationships, tableCellStyle: null, inlineReferenceCounters: inlineReferenceCounters, documentSettings: documentSettings, inheritedRevision: inheritedRevision, markupMode: markupMode, cancellationToken: cancellationToken,
                     leadingBookmarks: leadingBookmarks, flowFields: flowFields, retainUnmatchedCommentStarts: projectCommentSelections,
-                    leadingInlineCommentBoundaries: inlineCommentBoundaries);
+                    leadingInlineCommentBoundaries: inlineCommentBoundaries,
+                    reportUnsupportedInlineRectangleEffect: reportUnsupportedInlineRectangleEffect);
                 if (paragraph is not null)
                 {
                     XElement? framedInline = null;

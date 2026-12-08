@@ -86,10 +86,18 @@ internal sealed partial class DocxReader
             Dictionary<XElement, int>? floatingBlocks = TagParagraphDrawingOwners(document, cellOnly: true,
                 ref taggedDrawingOwners, cancellationToken) ? new(ReferenceEqualityComparer.Instance) : null;
             bookmarkPrecedenceOwner = DocxSourceXml.MarkMainStoryBookmarkPrecedence(document, cancellationToken);
+            bool unsupportedInlineRectangleEffect = false;
             var (bodyElements, terminalSectionProperties, framedPictures, legacyParagraphFrames) = ReadBodyElements(document, styles, numbering, package, relationships, settings, documentSettings,
                 revisionFilteringMarkupMode, cancellationToken, storyCache, floatingBlocks,
                 projectCommentSelections: markupMode == OoxPdfDocxMarkupMode.AllMarkup && markupContext.DrawsCommentMarkers &&
-                    commentAnchorInventory.PackageAnchorIds.Count > 0);
+                    commentAnchorInventory.PackageAnchorIds.Count > 0,
+                reportUnsupportedInlineRectangleEffect: diagnosticSink is null ? null : () => unsupportedInlineRectangleEffect = true);
+            if (unsupportedInlineRectangleEffect)
+            {
+                diagnosticSink?.Invoke(new OoxPdfDiagnostic("DOCX_UNSUPPORTED_INLINE_RECTANGLE_EFFECT", OoxPdfSeverity.Warning,
+                    "An inline rectangle was ignored because its DrawingML shape effects are unsupported.",
+                    documentPart.Name, SlideIndex: null, PageIndex: null, Feature: "inline rectangle effect", Fallback: "Ignored"));
+            }
             if (deferredContinuousSectionBreaks != 0 && diagnosticSink is not null &&
                 (finalSectionBreak is not { TypeValue: DocxSectionBreakType.Continuous, Revisions.Count: 0 } ||
                  !HasContinuousSectionGeometryOnly(sectionProperties) ||
@@ -800,7 +808,8 @@ internal sealed partial class DocxReader
             ReadEffectExtent(wrapEffect) is null ||
             cell && anchor.Element(wp + "wrapSquare")?.Element(wp + "effectExtent") is { } squareEffect &&
             ReadEffectExtent(squareEffect) is null)) return null;
-        if (ReadPlainWpsRectangle(anchor, themeColors, fixedBody, wrapsOwner || cell || hiddenOwner) is not { } rectangle)
+        if (ReadPlainWpsRectangle(anchor, themeColors, fixedBody, wrapsOwner || cell || hiddenOwner,
+                out bool hasUnsupportedEffects) is not { } rectangle || hasUnsupportedEffects)
             return null;
         var (ownerShape, opaqueFill) = rectangle;
         if (ownerShape.Element(wps + "txbx") is { } textBox &&
@@ -865,9 +874,11 @@ internal sealed partial class DocxReader
     }
 
     private static (XElement Owner, RgbColor Fill)? ReadPlainWpsRectangle(XElement frame,
-        IReadOnlyDictionary<string, string>? themeColors, bool allowsImplicitNoLine, bool allowsPlainBodyProperties)
+        IReadOnlyDictionary<string, string>? themeColors, bool allowsImplicitNoLine, bool allowsPlainBodyProperties,
+        out bool hasUnsupportedEffects)
     {
         XNamespace wp = WordprocessingDrawingNamespace, a = DrawingNamespace, wps = WordprocessingShapeNamespace;
+        hasUnsupportedEffects = false;
         var data = frame.Element(a + "graphic")?.Element(a + "graphicData");
         if ((string?)data?.Attribute("uri") != wps.NamespaceName || data!.Elements().ToArray() is not [var owner] ||
             owner.Name != wps + "wsp" || owner.Element(wps + "spPr") is not { } shape ||
@@ -878,7 +889,7 @@ internal sealed partial class DocxReader
             ReadDrawingBackingColor(color, themeColors) is not { Alpha: 1d, Color: var opaqueFill } ||
             !HasNoLine(shape.Element(a + "ln")) ||
             shape.Elements().Any(element => element.Name != a + "xfrm" && element.Name != a + "prstGeom" &&
-                element.Name != a + "solidFill" && element.Name != a + "ln" && !IsEmptyEffectList(element)) ||
+                element.Name != a + "solidFill" && element.Name != a + "ln" && !IsShapeEffectList(element)) ||
             owner.Element(wps + "style") is not null ||
             owner.Element(wps + "bodyPr") is { HasElements: true } bodyProperties &&
                 !(allowsPlainBodyProperties && bodyProperties.Elements().Take(2).ToArray() is [var fit] && fit.Name == a + "noAutofit" &&
@@ -891,13 +902,14 @@ internal sealed partial class DocxReader
              OoxUnits.ReadCoordinateEmus((string?)offset.Attribute("y")) != 0 || extent.Name != a + "ext" ||
              OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cx")) != OoxUnits.ReadCoordinateEmus((string?)outerExtent?.Attribute("cx")) ||
              OoxUnits.ReadCoordinateEmus((string?)extent.Attribute("cy")) != OoxUnits.ReadCoordinateEmus((string?)outerExtent?.Attribute("cy")))) return null;
+        hasUnsupportedEffects = shape.Element(a + "effectLst") is { HasElements: true };
         return (owner, opaqueFill);
 
         bool HasNoLine(XElement? line) => allowsImplicitNoLine && line is null ||
             line?.Elements().ToArray() is [var fill] && fill.Name == a + "noFill";
 
-        bool IsEmptyEffectList(XElement element) => element.Name == a + "effectLst" &&
-            !element.HasElements && OoxXml.TrimXmlToken(element.Value) == "" &&
+        bool IsShapeEffectList(XElement element) => element.Name == a + "effectLst" &&
+            element.Nodes().OfType<XText>().All(text => OoxXml.TrimXmlToken(text.Value) == "") &&
             element.Attributes().All(attribute => attribute.IsNamespaceDeclaration) &&
             !element.ElementsAfterSelf(a + "effectLst").Any();
 
