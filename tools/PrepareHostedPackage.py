@@ -66,6 +66,10 @@ def prepare(stage, check_local, revision=None):
         reports = {host: read(checked(asset)) for host, asset in assets.items()}
         require(all(report["Runtime"] == runtime and report.get("Host", host) == host
                     for host, report in reports.items()), f"Runtime or platform differs for {name}")
+        if (environment := reports["ubuntu"].get("PortableEnvironment")) is not None:
+            replay = read(checked(environment))
+            require(replay["PortableWorkdir"] == portable["PortableWorkdir"] and replay["Fonts"] == portable["Fonts"],
+                    f"Ubuntu replay font binding differs from the planned transfer for {name}")
         report_sets[name] = reports
 
     controls = {}
