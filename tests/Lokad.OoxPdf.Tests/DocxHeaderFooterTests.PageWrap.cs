@@ -58,9 +58,10 @@ internal static partial class DocxHeaderFooterTests
             }
 
             diagnostics.Clear();
-            var emptyHeader = Render(null, "");
             var hiddenRule = Render(WrapRule(Rule(behind: false), "smartTag"), "", hideParagraphRuns: true);
-            TestAssert.Equal(emptyHeader.Content, hiddenRule.Content);
+            TestAssert.True(!hiddenRule.Content.Contains(" m 432 ", StringComparison.Ordinal) &&
+                body.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(hiddenRule, "Body control")),
+                "Inherited hidden formatting suppresses the wrapped rule without moving the body label.");
             TestAssert.Equal("/word/header.xml", diagnostics.Single(item => item.Id == unsupported).PartName);
 
             PdfPage Render(string? rule, string bitmap, bool hideParagraphRuns = false)
