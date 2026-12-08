@@ -4137,6 +4137,45 @@ internal static partial class PptxImagesTests
         TestAssert.Contains("144 0 0 72 72 396 cm", pdf);
         TestAssert.DoesNotContain("288 0 0 72 0 396 cm", pdf);
         TestAssert.Contains("/Im1 Do", pdf);
+
+        byte[] source =
+        [
+            255, 0, 0, 0, 255, 0, 0, 0, 255,
+            255, 255, 0, 18, 191, 216, 255, 0, 255,
+            128, 0, 0, 0, 128, 0, 0, 0, 128
+        ];
+        foreach (var (inset, size, expected) in new (string Inset, int Size, byte[] Expected)[]
+        {
+            ("33333", 1, [18, 191, 216]),
+            ("33.333%", 1, [18, 191, 216]),
+            ("25000", 3, source),
+            ("33.3331%", 3, source)
+        })
+        {
+            var parts = SyntheticPngPictureParts(TestFixtures.CreateRgbPng(3, 3, source));
+            const string slide = "ppt/slides/slide1.xml";
+            var xml = XElement.Parse(Encoding.UTF8.GetString(parts[slide]));
+            XNamespace a = OoxNamespaces.DrawingNamespace;
+            xml.Descendants(a + "blip").Single().AddAfterSelf(
+                new XElement(a + "srcRect", new XAttribute("l", inset), new XAttribute("t", inset),
+                    new XAttribute("r", inset), new XAttribute("b", inset)));
+            parts[slide] = TestFixtures.Utf8(xml.ToString(SaveOptions.DisableFormatting));
+
+            using var croppedInput = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(croppedInput, default);
+            var document = new PptxReader().Read(package, default);
+            var page = new PptxRenderer(new TestFaceFontResolver())
+                .RenderPagesAsync(document, package, null, default).ToBlockingEnumerable().Single();
+            var image = page.Images.Single().Image;
+
+            TestAssert.Contains("72 396 144 72 re W* n", page.Content);
+            TestAssert.Contains("144 0 0 72 72 396 cm", page.Content);
+            TestAssert.Contains("/Im1 Do", page.Content);
+            TestAssert.Equal(size, image.Width);
+            TestAssert.Equal(size, image.Height);
+            TestAssert.True(TestFixtures.InflateZlib(image.Bytes).SequenceEqual(expected),
+                $"The painted crop retains the expected source pixels for an inset of {inset}.");
+        }
     }
 
     // RV18: numbers trailing a close used to hang the path walk because Z

@@ -511,10 +511,8 @@ internal sealed partial class PptxRenderer
         CropRect crop,
         CancellationToken cancellationToken)
     {
-        int left = (int)Math.Floor(width * Math.Clamp(crop.Left, 0d, 1d));
-        int top = (int)Math.Floor(height * Math.Clamp(crop.Top, 0d, 1d));
-        int right = (int)Math.Ceiling(width * (1d - Math.Clamp(crop.Right, 0d, 1d)));
-        int bottom = (int)Math.Ceiling(height * (1d - Math.Clamp(crop.Bottom, 0d, 1d)));
+        var (left, right) = ResolveCropAxis(width, crop.Left, crop.Right);
+        var (top, bottom) = ResolveCropAxis(height, crop.Top, crop.Bottom);
 
         left = Math.Clamp(left, 0, width);
         top = Math.Clamp(top, 0, height);
@@ -546,6 +544,32 @@ internal sealed partial class PptxRenderer
         }
         RecolorOwnedPixels(croppedRgb, recolor, cancellationToken);
         return PdfImageXObject.RgbPng(croppedWidth, croppedHeight, croppedRgb, croppedAlpha, cancellationToken);
+
+        static (int Start, int End) ResolveCropAxis(int length, double startInset, double endInset)
+        {
+            double start = Math.Clamp(startInset, 0d, 1d);
+            double end = Math.Clamp(endInset, 0d, 1d);
+            int outwardStart = (int)Math.Floor(length * start);
+            int outwardEnd = (int)Math.Ceiling(length * (1d - end));
+            int first = ResolvePixelInset(start, length) ?? outwardStart;
+            int last = ResolvePixelInset(end, length) is int endPixel ? length - endPixel : outwardEnd;
+            if (first < last)
+                return (first, last);
+
+            return (outwardStart, outwardEnd);
+        }
+
+        static int? ResolvePixelInset(double ratio, int length)
+        {
+            const double percentageUnits = 100000d;
+            double authored = Math.Round(ratio * percentageUnits);
+            double pixel = Math.Round(ratio * length);
+            // A pixel edge can round to either nearest DrawingML unit at a tie.
+            // Finer authored percentages and axes with ambiguous edges keep their fractional crop.
+            return length <= percentageUnits && ratio == authored / percentageUnits &&
+                2d * Math.Abs(authored * length - pixel * percentageUnits) <= length
+                ? (int)pixel : null;
+        }
     }
 
     // Every caller supplies fresh private decoded/cropped planes. Recolor those
