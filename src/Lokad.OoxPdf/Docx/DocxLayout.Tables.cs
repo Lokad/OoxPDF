@@ -3953,6 +3953,8 @@ internal sealed partial class DocxLayoutEngine
                 ProjectNestedMergeFragments(nestedTableRows, fragmentContentY, tableContext.CancellationToken);
             // The restart's first placed row or fragment can consume the complete
             // top-aligned text source. Empty continuation cells still own decoration.
+            // A whole-row fallback box may omit unmeasured math. Its inline frame
+            // still owns math admission through the existing span path.
             double firstContentBottom = FragmentCount == 1 ? Math.Max(0d, cursorY - rowHeight) : fragmentContentY;
             if (consumedMergeSources is not null && !row.IsHeader && cell.IsVerticalMergeRestart &&
                 FragmentIndex == 0 && sourceWindow is null && cell.HasHorizontalTextDirection &&
@@ -3962,7 +3964,8 @@ internal sealed partial class DocxLayoutEngine
                 cell.Paragraphs.All(paragraph => paragraph.InlineReferences.Count == 0) &&
                 cellTextLines.All(line => DocxInlineLineGeometry.TryGetOccupiedBounds(line, out double bottom, out double top) &&
                     bottom >= firstContentBottom - .000001d && top <= fragmentContentY + fragmentContentHeight + .000001d) &&
-                (FragmentCount > 1 || HasOnlyEmptyMergeContinuations(table, rowIndex, gridColumnIndex, tableContext.CancellationToken)))
+                (FragmentCount > 1 || cell.Paragraphs.All(paragraph => paragraph.Equations.Count == 0) &&
+                    HasOnlyEmptyMergeContinuations(table, rowIndex, gridColumnIndex, tableContext.CancellationToken)))
                 consumedMergeSources.Add(cell);
             // Complete measured source content already admitted by its restart
             // row is consumed once. Continuations retain the visual cell for

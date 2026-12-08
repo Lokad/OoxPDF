@@ -198,7 +198,7 @@ internal static partial class DocxInlineCompositionTests
                 TestAssert.True(ReferenceEquals(source.Tables.Single().Rows[0].Cells[0], cell.VisualCell),
                     "Consumption retains visual ownership for shading, borders and source inspection.");
                 TestAssert.True((cell.TextLines.Count == 0) == (variant == "complete"),
-                    "Only a complete, static, top-aligned source frame inside its admitted row/page is consumed. Unmeasured/fixed/shifted/dynamic/oversized sources retain fallback.");
+                    $"Merge variant '{variant}' must follow its measured source admission.");
             }
         }
     }
