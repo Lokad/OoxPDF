@@ -326,7 +326,7 @@ internal sealed partial class DocxRenderer
                 continue;
             }
 
-            var frame = ResolveFloatingTextBoxPaintFrame(drawing.Drawing, placedX, placedTop, width, height, context, pageHeight);
+            var frame = ResolveFloatingTextBoxPaintFrame(drawing, placedX, placedTop, width, height, context, pageHeight);
             var cellViewport = ResolveFloatingCellViewport(drawing);
             var viewport = (cellViewport ?? storyClip) is { } parent
                 ? IntersectPaintViewports(parent, frame.Clip) : frame.Clip;

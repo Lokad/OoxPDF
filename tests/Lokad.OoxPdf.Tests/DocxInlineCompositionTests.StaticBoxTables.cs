@@ -12,6 +12,69 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxInlineCompositionTests
 {
+    public static void DocxFixedStaticTextBoxVerticalAnchorMovesTableInkAndDestinationTogether()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var top = Render("t");
+            var center = Render("ctr");
+            var bottom = Render("b");
+            TestAssert.Equal(top.Height, center.Height);
+            TestAssert.Equal(top.Height, bottom.Height);
+            TestAssert.Equal(top.Backing, center.Backing);
+            TestAssert.Equal(top.Backing, bottom.Backing);
+            double remaining = 100d - 7.2d - top.Height;
+            TestAssert.True(remaining > 0d, "The authored frame leaves space below its measured table and terminal paragraph.");
+            double printedRemaining = remaining * (top.Backing.Height / 100d);
+            Close(printedRemaining / 2d, top.Y - center.Y);
+            Close(printedRemaining, top.Y - bottom.Y);
+            Close(top.Y - center.Y, top.DestinationY - center.DestinationY);
+            Close(top.Y - bottom.Y, top.DestinationY - bottom.DestinationY);
+
+            (double Height, double Y, double DestinationY, PdfRectangle Backing) Render(string alignment)
+            {
+                var source = ReadMutation("StaticDeclaredFrames/static-box-table-header", mode, false, false, (xml, w, _) =>
+                {
+                    XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+                    XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+                    XNamespace wps = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+                    var box = xml.Descendants(wp + "inline").Single();
+                    box.Name = wp + "anchor";
+                    var extent = box.Element(wp + "extent")!;
+                    extent.SetAttributeValue("cy", "1270000");
+                    extent.AddBeforeSelf(Position("positionH", 30), Position("positionV", 20));
+                    extent.AddAfterSelf(new XElement(wp + "wrapNone"));
+                    var properties = box.Descendants(wps + "bodyPr").Single();
+                    properties.SetAttributeValue("anchor", alignment);
+                    properties.SetAttributeValue("tIns", "45720");
+                    properties.SetAttributeValue("bIns", "45720");
+                    properties.Add(new XElement(a + "noAutofit"));
+                    var shape = box.Descendants(wps + "spPr").Single();
+                    shape.Elements().Where(child => child.Name == a + "ln" || child.Name == a + "noFill" || child.Name == a + "solidFill").Remove();
+                    shape.Add(new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "C2D4E6"))));
+                    var story = box.Descendants(w + "txbxContent").Single();
+                    story.Elements(w + "p").Remove();
+                    // The authored empty line supplies the same final-table mark as the aligned boxes.
+                    if (alignment == "t") story.Add(new XElement(w + "p"));
+
+                    XElement Position(string axis, int offset) => new(wp + axis, new XAttribute("relativeFrom", "page"),
+                        new XElement(wp + "posOffset", offset * 12700));
+                }, "word/static-inline-ordinary-header-box.xml");
+                var snapshot = renderer.InspectLayout(source).StaticFloatingDrawings.Single();
+                var page = renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().Single();
+                var text = PortableRenderingTests.ReadPaintedSourceLabel(page, "BOX TABLE NORTH")[0];
+                var destination = page.Annotations.Single(link => link.Destination.HasValue).Destination!.Value;
+                TestAssert.Equal(0, destination.PageIndex);
+                var fill = DocxParagraphShadingTests.ReadRectangles(page.Content).Single(rect => rect.Color == "C2D4E6");
+                return (snapshot.TextBoxContentHeight, text.Origin.Y, destination.Top!.Value, new PdfRectangle(fill.X, fill.Y, fill.Width, fill.Height));
+            }
+        }
+
+        static void Close(double expected, double observed) => TestAssert.True(Math.Abs(expected - observed) < .004d,
+            $"Expected {expected}pt, observed {observed}pt.");
+    }
+
     public static void DocxStaticBoxTablesKeepPaintAndNavigationInsideTheirContainer()
     {
         using var cases = ReadStaticBoxTableCases();

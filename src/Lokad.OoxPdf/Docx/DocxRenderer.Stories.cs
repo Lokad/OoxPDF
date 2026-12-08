@@ -365,9 +365,10 @@ internal sealed partial class DocxRenderer
         }
     }
 
-    private static FloatingTextBoxPaintFrame ResolveFloatingTextBoxPaintFrame(DocxFloatingDrawing drawing,
+    private static FloatingTextBoxPaintFrame ResolveFloatingTextBoxPaintFrame(DocxFloatingDrawingLayout layout,
         double placedX, double placedTop, double width, double height, DocxMarkupContext context, double pageHeight)
     {
+        var drawing = layout.Drawing;
         var (left, top, right, bottom) = DocxLayoutEngine.ResolveTextBoxContentInsets(drawing);
         double contentX = placedX + left;
         double contentTop = placedTop - top;
@@ -385,6 +386,11 @@ internal sealed partial class DocxRenderer
             // while remaining inside the visible fixed frame.
             viewport = (placedX - stroke / 2d, placedTop + stroke / 2d, width + stroke, height + stroke);
         }
+        if (drawing.TextBoxVerticalAnchor is { } anchor &&
+            layout.TextBoxLayout is { HasResolvedCounterInputs: true, ContentHeight: > 0d and double storyHeight } &&
+            storyHeight < contentHeight)
+            contentTop -= (contentHeight - storyHeight) * (anchor == "ctr" ? .5d : 1d);
+
         if (FloatingTextBoxEmissionMap.TryCreate(context, pageHeight, out var map))
         {
             var (clipX, clipY, clipWidth, clipHeight) = map.MapRectangle(viewport.X, viewport.Top, viewport.Width, viewport.Height);
@@ -422,7 +428,7 @@ internal sealed partial class DocxRenderer
         }
 
         var paintFrame = ResolveFloatingTextBoxPaintFrame(
-            drawing.Drawing, placedX, placedTop, width, height, markupContext, navigation.Viewport.Height);
+            drawing, placedX, placedTop, width, height, markupContext, navigation.Viewport.Height);
         var (_, _, clip, mapping) = paintFrame;
         var boxNavigation = (storyClip is { } viewport ? navigation.ClipTo(viewport) : navigation).EnterTextBox(clip);
         bool uniformMap = mapping.HasValue;

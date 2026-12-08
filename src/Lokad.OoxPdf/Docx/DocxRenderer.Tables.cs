@@ -100,7 +100,7 @@ internal sealed partial class DocxRenderer
                 if (!HasTarget(row)) continue;
                 if (frame is null)
                 {
-                    frame = ResolveFloatingTextBoxPaintFrame(drawing.Drawing, placedX, placedTop, width, height, context, page.Height);
+                    frame = ResolveFloatingTextBoxPaintFrame(drawing, placedX, placedTop, width, height, context, page.Height);
                     PdfRectangle viewport = frame.Value.Clip;
                     clip = DocxTableCellClipGeometry.Intersect(
                         new(true, viewport.X, viewport.Y, viewport.Width, viewport.Height), parentClip);

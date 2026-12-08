@@ -661,6 +661,13 @@ internal sealed partial class DocxReader
         string? relationshipId = ReadDrawingImageRelationshipId(anchor, cancellationToken, backingBlip);
         DocxInlineImage? image = ReadDrawingImage(anchor, package, relationships, styles.RunThemeColors, revision, cancellationToken, backingBlip);
         var (textBoxStrokeWidthEmuValue, textBoxStrokeColorHex) = ReadTextBoxOutline(anchor, textBoxContent, cancellationToken);
+        string? textAnchor = OoxXml.TrimXmlToken((string?)textBoxBodyProperties?.Attribute("anchor"));
+        XName? storyRoot = anchor.Document?.Root?.Name;
+        string? verticalTextAnchor = textAnchor is "ctr" or "b" && wrapKind == DocxFloatingWrapKind.None &&
+            (storyRoot == WordprocessingNamespace + "hdr" || storyRoot == WordprocessingNamespace + "ftr") &&
+            (string?)positionH?.Attribute("relativeFrom") == "page" && (string?)positionV?.Attribute("relativeFrom") == "page" &&
+            !OoxBoolean.IsTrue((string?)anchor.Attribute("simplePos")) && image is null && revision is null &&
+            HasFixedTextBoxFlowClip(textBoxContent, textBoxBodyProperties, allowVerticalAlignment: true) ? textAnchor : null;
         IReadOnlyList<DocxBodyElement> textBoxBodyElements = ReadTextBoxBodyElements(
             textBoxContent,
             styles,
@@ -669,7 +676,7 @@ internal sealed partial class DocxReader
             package,
             relationships,
             markupMode,
-            cancellationToken);
+            cancellationToken, appendTerminalTableParagraph: verticalTextAnchor is not null);
 
         bool hasFixedTextBox = wrapKind is DocxFloatingWrapKind.None or DocxFloatingWrapKind.TopAndBottom &&
             HasFixedTextBoxFlowClip(textBoxContent, textBoxBodyProperties, allowImplicitNoAutofit: true);
@@ -720,6 +727,7 @@ internal sealed partial class DocxReader
             TextBoxBodyElements = headerFill is null ? textBoxBodyElements : [],
             UsesTextBoxShapeAutoFit = UsesTextBoxShapeAutoFit(textBoxContent, textBoxBodyProperties, inline: false),
             HasFixedTextBoxFlowClip = wrapKind == DocxFloatingWrapKind.None && hasExplicitFixedFrame,
+            TextBoxVerticalAnchor = verticalTextAnchor,
             HasEffectFreeTextBoxFrame = wrapKind == DocxFloatingWrapKind.None && hasEffectFreeFrame,
             HasFixedPlainWrapTextBox = wrapKind == DocxFloatingWrapKind.TopAndBottom &&
                 hasExplicitFixedFrame && hasEffectFreeFrame,
@@ -1119,12 +1127,14 @@ internal sealed partial class DocxReader
             : preset == "rect" && anchor is (null or "t");
     }
 
-    private static bool HasFixedTextBoxFlowClip(XElement? content, XElement? bodyProperties, bool allowImplicitNoAutofit = false)
+    private static bool HasFixedTextBoxFlowClip(XElement? content, XElement? bodyProperties,
+        bool allowImplicitNoAutofit = false, bool allowVerticalAlignment = false)
     {
         XElement? shape = ReadTextBoxShapeProperties(content);
+        string? anchor = OoxXml.TrimXmlToken((string?)bodyProperties?.Attribute("anchor"));
         return shape is not null && bodyProperties is not null && bodyProperties.Parent == shape.Parent &&
             OoxXml.ReadDrawingShapePreset(shape) == "rect" &&
-            OoxXml.TrimXmlToken((string?)bodyProperties.Attribute("anchor")) is (null or "t") &&
+            (anchor is null or "t" || allowVerticalAlignment && anchor is "ctr" or "b") &&
             !OoxXml.ParseOptionalBool(bodyProperties, "anchorCtr") &&
             bodyProperties.Attribute("horzOverflow") is null && bodyProperties.Attribute("vertOverflow") is null &&
             (allowImplicitNoAutofit || bodyProperties.Element(DrawingNamespace + "noAutofit") is not null) &&
@@ -1219,7 +1229,7 @@ internal sealed partial class DocxReader
         OoxPackage package,
         IReadOnlyDictionary<string, OoxRelationship> relationships,
         OoxPdfDocxMarkupMode markupMode,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool appendTerminalTableParagraph = false)
     {
         if (textBoxContent is null)
         {
@@ -1248,6 +1258,13 @@ internal sealed partial class DocxReader
                     body[i] = current with { Paragraph = current.Paragraph with { SpacingAfterPoints = 0d } };
             }
         }
+
+        // A terminal table owns an empty Normal paragraph in an aligned box.
+        // Measure its line through the usual paragraph and font resolution.
+        if (appendTerminalTableParagraph && body.LastOrDefault() is DocxTableElement &&
+            ReadParagraph(new XElement(WordprocessingNamespace + "p"), styles, numbering, new DocxNumberingCounters(),
+                package, relationships, null, null, documentSettings, null, markupMode, cancellationToken) is { } mark)
+            body.Add(new DocxParagraphElement(mark));
 
         return body;
     }

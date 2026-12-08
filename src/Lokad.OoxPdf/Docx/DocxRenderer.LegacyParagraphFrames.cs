@@ -234,7 +234,7 @@ internal sealed partial class DocxRenderer
     {
         int index = drawing.AnchorPageIndex!.Value;
         var page = layout.Pages[index];
-        var paintFrame = ResolveFloatingTextBoxPaintFrame(drawing.Drawing, drawing.PlacedX!.Value, drawing.PlacedTop!.Value,
+        var paintFrame = ResolveFloatingTextBoxPaintFrame(drawing, drawing.PlacedX!.Value, drawing.PlacedTop!.Value,
             drawing.ExtentWidthPoints!.Value, drawing.ExtentHeightPoints!.Value, context, page.Height);
         PdfRectangle clip = ResolveWrittenRectangle(paintFrame.Clip);
         double clipRight = clip.X + clip.Width, clipTop = clip.Y + clip.Height;
