@@ -2690,6 +2690,14 @@ internal sealed partial class DocxLayoutEngine
             row.GridBefore == 0 && !row.HasHorizontalMerge && row.Cells.Count == columnCount &&
             table.ResolveCellSpacing(row) is not > 0d;
 
+        DocxTableCell? GetFullWidthAutoFitSpan(DocxTableRow row, int columnCount) =>
+            columnCount > 1 && !table.VisualRightToLeft &&
+            row is { GridBefore: 0, HasHorizontalMerge: false, Cells: [var cell] } &&
+            table.ResolveCellSpacing(row) is not > 0d &&
+            cell is { HasVerticalMerge: false, NoWrapAffectsLayout: false,
+                PreferredWidthKind: DocxTableWidthKind.Dxa or DocxTableWidthKind.Auto } && cell.GridSpan == columnCount
+                ? cell : null;
+
         bool UsesSavedOverwideAutoFitGrid(int columnCount, double preferredTableWidth)
         {
             if (physicalPageWidth is not { } paperWidth || preferredTableWidth <= paperWidth ||
@@ -2721,9 +2729,16 @@ internal sealed partial class DocxLayoutEngine
                 return null;
 
             var widths = new double[columnCount];
+            double fullSpanPreference = 0d;
             foreach (var row in table.Rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (GetFullWidthAutoFitSpan(row, columnCount) is { } span)
+                {
+                    if (span.PreferredWidthKind == DocxTableWidthKind.Dxa && span.PreferredWidthPoints is > 0d and double preferred)
+                        fullSpanPreference = Math.Max(fullSpanPreference, preferred * fixedScale);
+                    continue;
+                }
                 if (!IsRegularAutoFitWidthRow(row, columnCount)) return null;
 
                 for (int column = 0; column < columnCount; column++)
@@ -2736,9 +2751,10 @@ internal sealed partial class DocxLayoutEngine
                         widths[column] = Math.Max(widths[column], preferred * fixedScale);
                 }
             }
-            if (widths.Any(width => width <= 0d)) return null;
+            if (widths.Any(width => width <= 0d) || fullSpanPreference > tableAvailableWidth) return null;
             bool compress = widths.Sum() > tableAvailableWidth;
             double[]? floors = compress ? new double[columnCount] : null;
+            double fullSpanMinimum = 0d;
 
             // Grow tracks for unbreakable content and the actual edge insets.
             // When the preferences exceed the frame, shrink only the space
@@ -2747,6 +2763,13 @@ internal sealed partial class DocxLayoutEngine
             {
                 var row = table.Rows[rowIndex];
                 var rowPage = ResolveTableHeaderPageNumber(rowIndex, pageNumber, headerSourcePages);
+                if (GetFullWidthAutoFitSpan(row, columnCount) is { } span)
+                {
+                    if (MeasureDonorWidth(span, rowPage, textMeasurer, allowFixedNestedTables: compress) is not double width)
+                        return null;
+                    fullSpanMinimum = Math.Max(fullSpanMinimum, width);
+                    continue;
+                }
                 for (int column = 0; column < columnCount; column++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -2756,7 +2779,13 @@ internal sealed partial class DocxLayoutEngine
                     if (floors is not null) floors[column] = Math.Max(floors[column], minimum);
                 }
             }
-            double excess = widths.Sum() - tableAvailableWidth;
+            double ordinaryWidth = widths.Sum();
+            double tableWidth = Math.Max(ordinaryWidth, fullSpanPreference);
+            if (fullSpanMinimum > Math.Min(tableWidth, tableAvailableWidth) + .001d) return null;
+            // An authored whole-table span widens the trailing track while
+            // keeping the measured seams between ordinary cells in place.
+            widths[^1] += tableWidth - ordinaryWidth;
+            double excess = tableWidth - tableAvailableWidth;
             return excess <= 0d || floors is not null && TryTransferColumnSlack(widths, floors, excess) ? widths : null;
         }
 

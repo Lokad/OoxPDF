@@ -812,6 +812,72 @@ internal static class DocxTablesLayoutTests
         }
     }
 
+    public static void DocxAutomaticTableFullWidthRowsPreserveOrdinaryTracks()
+    {
+        foreach (var (left, right, spanWidth) in new[] { (60, 80, 200), (50, 150, 300), (60, 80, 110) })
+        {
+            var first = new DocxTableRow([Cell("Left A", left), Cell("Right A", right)], null);
+            var full = new DocxTableRow([Cell("Full row", spanWidth, span: 2)], null);
+            var last = new DocxTableRow([Cell("Left B", left), Cell("Right B", right)], null);
+            DocxTableRow[][] orders = [[full, first, last], [first, full, last], [first, last, full]];
+            double total = Math.Max(left + right, spanWidth);
+            foreach (var order in orders)
+            {
+                var placed = Layout(AutomaticTable([90d, 100d], order));
+                TestAssert.Equal(order.Length, placed.Length);
+                for (int rowIndex = 0; rowIndex < order.Length; rowIndex++)
+                {
+                    var row = placed[rowIndex];
+                    TestAssert.Equal(total, row.Table.ResolvedTableWidth);
+                    TestAssert.True(row.Table.ResolvedColumnWidths.SequenceEqual(new[] { (double)left, total - left }),
+                        "The full-width preference grows the last track and leaves the leading ordinary track fixed.");
+                    TestAssert.Equal(order[rowIndex].Cells.Count, row.Cells.Count);
+                    for (int cellIndex = 0; cellIndex < row.Cells.Count; cellIndex++)
+                        TestAssert.Equal(order[rowIndex].Cells[cellIndex].Paragraphs.Single().Runs.Single().Text,
+                            row.Cells[cellIndex].TextLines.Single().Text.TrimEnd());
+
+                    TestAssert.Equal(placed[0].Cells[0].X, row.Cells[0].X);
+                    if (row.Cells.Count == 1)
+                        TestAssert.Equal(total, row.Cells[0].Width);
+                    else
+                    {
+                        TestAssert.Equal((double)left, row.Cells[0].Width);
+                        TestAssert.Equal(total - left, row.Cells[1].Width);
+                        TestAssert.Equal(row.Cells[0].X + left, row.Cells[1].X);
+                    }
+                }
+            }
+        }
+
+        var partial = AutomaticTable([70d, 80d, 90d],
+        [
+            new DocxTableRow([Cell("Partial", 200, span: 2), Cell("Tail", 80)], null),
+            new DocxTableRow([Cell("Left", 60), Cell("Middle", 70), Cell("Right", 80)], null)
+        ]);
+        var actual = Layout(partial);
+        var fallback = Layout(partial with { PreferredWidthType = null, PreferredWidthValue = null });
+        TestAssert.True(actual[0].Table.ResolvedColumnWidths.SequenceEqual(fallback[0].Table.ResolvedColumnWidths),
+            "A partial span retains the ordinary fallback grid.");
+        TestAssert.Equal("Partial", actual[0].Cells[0].TextLines.Single().Text.TrimEnd());
+        TestAssert.Equal("Tail", actual[0].Cells[1].TextLines.Single().Text.TrimEnd());
+
+        static DocxTable AutomaticTable(double[] savedGrid, DocxTableRow[] rows) => new("autofit", savedGrid, rows)
+        {
+            PreferredWidthType = "auto",
+            PreferredWidthValue = "0"
+        };
+
+        static DocxTableCell Cell(string text, int width, int span = 1) => new(
+            [DocxTests.CreateDocxLayoutParagraph(text, 10d, 12d)], null, null, null, null, [],
+            DocxTableCellMargins.Empty with { LeftPoints = 2d, RightPoints = 2d },
+            PreferredWidthPoints: width, PreferredWidthValue: (width * 20).ToString(CultureInfo.InvariantCulture),
+            PreferredWidthType: "dxa", GridSpan: span, GridSpanValue: span == 1 ? null : span.ToString(CultureInfo.InvariantCulture));
+
+        static DocxTableRowLayout[] Layout(DocxTable table) => new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]) with { PageWidthPoints = 360d },
+                new DocxTests.FamilyWidthTextMeasurer(), default).Pages.Single().Items.OfType<DocxTableRowLayout>().ToArray();
+    }
+
     public static void DocxAutomaticTableCompressionKeepsFixedNestedTableAndWholeWord()
     {
         const string wholeWord = "ABCDEFGHIJKLMN";

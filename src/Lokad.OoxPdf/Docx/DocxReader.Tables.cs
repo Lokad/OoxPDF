@@ -47,10 +47,10 @@ internal sealed partial class DocxReader
         DocxTableStyle tableStyle = resolvedStyle ?? DocxTableStyle.Empty;
         DocxTextAlignment alignment = ReadAlignment(ReadAlignmentValue(tableProperties)) ??
             tableStyle.Table.Alignment ?? DocxTextAlignment.Left;
+        bool visualRightToLeft = (ReadTableVisualDirection(tableProperties) ?? tableStyle.Table.VisualRightToLeft) == true;
         // The flow still owns one left-to-right grid for the complete table.
         // Joined fragments and bidiVisual tables retain their established placement.
-        if (alignment is not (DocxTextAlignment.Center or DocxTextAlignment.Right) || fragments is { Count: > 1 } ||
-            (ReadTableVisualDirection(tableProperties) ?? tableStyle.Table.VisualRightToLeft) == true)
+        if (alignment is not (DocxTextAlignment.Center or DocxTextAlignment.Right) || fragments is { Count: > 1 } || visualRightToLeft)
             alignment = DocxTextAlignment.Left;
         bool isCustomStyle = resolvedStyle is { HasCompleteInheritance: true, UsesTableNormal: false };
         // Office A/B (m13/ladder compat15 probes): a present compatibilityMode pins the
@@ -536,6 +536,7 @@ internal sealed partial class DocxReader
         {
             Revisions = tableRevisions,
             Alignment = alignment,
+            VisualRightToLeft = visualRightToLeft,
             UniformOuterBorder = uniformOuterBorder,
             HasFloatingPosition = HasTablePosition(tableProperties),
             IsRaisedTextRelativeFloat = !hasJoinedFragments && tableRevisions.Count == 0 &&

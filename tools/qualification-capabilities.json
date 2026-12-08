@@ -7130,6 +7130,7 @@
     "DocxInlineCompositionMixedObjectsSurviveBodyCellHeaderAndFooterPlacement"
   ],
   "docx-natural-table-width": [
+    "=DocxAutomaticTableFullWidthRowsPreserveOrdinaryTracks",
     "=DocxAutomaticTableWidthCombinesCellPreferencesAndIntrinsicMinima",
     "=DocxAutomaticTableCompressionKeepsFixedNestedTableAndWholeWord",
     "=DocxFittingExplicitAutoFitTableReservesContentBeforeTransferringSlack",
