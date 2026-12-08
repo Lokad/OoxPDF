@@ -203,8 +203,9 @@ for both visible content and layout. Diagnostics describe known fallbacks.
 - At unit print scale in compatibility mode 15, eligible flow tables in
   footers center their top border on the row edge. The body reserves room
   for the part of the border above that edge.
-- `DOCX_CLIPPED_STATIC_STORY_TEXT` reports measured embedded header or footer
-  glyphs that fall wholly outside the sheet.
+- `DOCX_CLIPPED_BODY_TEXT` and `DOCX_CLIPPED_STATIC_STORY_TEXT` report measured
+  embedded glyphs in direct body, header or footer paragraphs that fall wholly
+  outside the sheet.
   Oversized headers and footers can lose lines at the sheet edge or overlap
   body text.
   - A plain `SECTIONPAGES` field in a direct body paragraph or a single-line

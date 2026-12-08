@@ -972,6 +972,53 @@ internal static partial class DocxHeaderFooterTests
         }
     }
 
+    public static void DocxBodyTextReportsInkBeyondThePaperSide()
+    {
+        const string margins = """<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/>""";
+        const string warningId = "DOCX_CLIPPED_BODY_TEXT";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            foreach (int indent in new[] { 13000, 11200, 6000 })
+            {
+                string body = $"""
+                    <w:p>
+                      <w:pPr><w:ind w:firstLine="{indent}"/></w:pPr>
+                      <w:r><w:rPr><w:rFonts w:ascii="DejaVu Sans" w:hAnsi="DejaVu Sans"/><w:sz w:val="144"/></w:rPr>
+                        <w:t>_</w:t></w:r>
+                    </w:p>
+                    <w:p><w:r><w:t>Visible control</w:t></w:r></w:p>
+                    """;
+                var diagnostics = new List<OoxPdfDiagnostic>();
+                PdfPage page = RenderStaticStories("fit", margins, diagnostics.Add, mode: mode, bodyParagraph: body);
+                var text = DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false);
+                var show = text.Single(item => item.Text.Trim() == "_");
+                TestAssert.True(text.Any(item => item.Text.Contains("Visible", StringComparison.Ordinal) &&
+                    item.X > 0d && item.X < page.Width), "The neighboring text must stay on the sheet.");
+                var font = show.Font.Font;
+                TestAssert.True(font.TryGetGlyphBounds(font.MapCodePoint('_'), out var ink) && ink.XMin < ink.XMax,
+                    "The emitted pinned underscore must have measurable ink.");
+                double left = show.X + ink.XMin * show.Size / font.UnitsPerEm;
+                double right = show.X + ink.XMax * show.Size / font.UnitsPerEm;
+                if (indent == 13000)
+                {
+                    TestAssert.True(left > page.Width, $"All underscore ink must fall to the right of the sheet. Left: {left}.");
+                    var warning = diagnostics.Single(item => item.Id == warningId);
+                    TestAssert.Equal(OoxPdfSeverity.Warning, warning.Severity);
+                    TestAssert.Equal("body text", warning.Feature);
+                    TestAssert.Equal("/word/document.xml", warning.PartName);
+                    TestAssert.Equal(1, warning.PageIndex);
+                    TestAssert.Equal(page.Content, RenderStaticStories("fit", margins, null, mode: mode, bodyParagraph: body).Content);
+                }
+                else
+                {
+                    TestAssert.True(indent == 11200 ? left < page.Width && right > page.Width : right < page.Width,
+                        $"Expected measured partial or fitting ink, got {left} through {right}.");
+                    TestAssert.True(diagnostics.All(item => item.Id != warningId), "Ink on the sheet must not report whole-glyph clipping.");
+                }
+            }
+        }
+    }
+
     public static void DocxStaticParagraphSectionPropertiesReportEachStoryWithoutChangingPaint()
     {
         const string section = """<w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr>""";

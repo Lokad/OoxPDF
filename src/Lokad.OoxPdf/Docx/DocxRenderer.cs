@@ -3018,9 +3018,8 @@ internal sealed partial class DocxRenderer
                     DocxStoryKind.Footer => checkFooterText,
                     _ => false
                 };
-                var paper = navigation.Viewport;
                 if (RenderTextLine(line, graphics, fontResources, markupContext, pageNumber, pageCount, cancellationToken,
-                    background, checkBelow: checkInk ? paper.Y : null, checkAbove: checkInk ? paper.Y + paper.Height : null))
+                    background, paper: checkInk ? navigation.Viewport : null))
                 {
                     bool body = kind == DocxStoryKind.Body;
                     string feature = kind switch

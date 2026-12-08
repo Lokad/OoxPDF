@@ -22,7 +22,7 @@ internal sealed partial class DocxRenderer
         CancellationToken cancellationToken,
         double? checkBelow,
         TableTextClip? textClip,
-        double? checkAbove)
+        PdfRectangle? paper)
     {
         DocxTextRun style = segment.StyleRun;
         bool ShouldUseWordCompatibleRevisionDecorationProfile()
@@ -68,22 +68,31 @@ internal sealed partial class DocxRenderer
             segment.IsTerminalLineSpace,
             segment.FontScale);
         var glyphProbe = textClip?.CreateGlyphProbe(resource.Embedded, segment, plan, cancellationToken);
-        Func<bool>? hasStaticInkOutsidePaper = null;
-        if (glyphProbe is null && !segment.IsTerminalLineSpace && (checkBelow.HasValue || checkAbove.HasValue))
+        Func<bool>? hasInkOutsidePaper = null;
+        if (glyphProbe is null && !segment.IsTerminalLineSpace && (checkBelow.HasValue || paper.HasValue))
         {
             var face = resource.Embedded.Font;
             double scale = face.UnitsPerEm > 0 ? WrittenPoint(plan.PdfFontSize) / face.UnitsPerEm : 0d;
             double baseline = WrittenPoint(segment.BaselineY);
-            double bottom = checkBelow ?? double.NegativeInfinity;
-            double top = checkAbove ?? double.PositiveInfinity;
+            double bottom = paper?.Y ?? checkBelow ?? double.NegativeInfinity;
+            double top = paper is { } vertical ? vertical.Y + vertical.Height : double.PositiveInfinity;
+            double left = paper?.X ?? double.NegativeInfinity;
+            double right = paper is { } horizontal ? horizontal.X + horizontal.Width : double.PositiveInfinity;
+            double shear = segment.SyntheticItalic ? PdfGraphicsBuilder.SyntheticItalicShear : 0d;
+            double boldShift = segment.SyntheticBold ? SyntheticBoldTextShiftPoints : 0d;
+            double laidOutLeft = segment.X + Math.Min(0d, face.Bounds.XMin + shear * face.Bounds.YMin) * scale;
+            double laidOutRight = segment.X + segment.Width + Math.Max(0d, face.Bounds.XMax + shear * face.Bounds.YMax) * scale + boldShift;
             const double tolerance = .000001d;
+            // Use the layout and font extents to select edge runs. The warning uses positioned glyph ink.
             if (scale > 0d && (baseline + Math.Min(0d, face.Bounds.YMin) * scale < bottom - tolerance ||
-                baseline + Math.Max(0d, face.Bounds.YMax) * scale > top + tolerance))
+                baseline + Math.Max(0d, face.Bounds.YMax) * scale > top + tolerance ||
+                laidOutLeft < left || laidOutRight > right))
             {
                 bool clipped = false;
                 glyphProbe = ObserveGlyphInk(resource.Embedded, segment, plan, cancellationToken, (paint, _, _) => clipped =
-                    paint is { } bounds && (bounds.Y + bounds.Height < bottom - tolerance || bounds.Y > top + tolerance));
-                hasStaticInkOutsidePaper = () => clipped;
+                    paint is { } bounds && (bounds.Y + bounds.Height < bottom - tolerance || bounds.Y > top + tolerance ||
+                        bounds.X + bounds.Width < left - tolerance || bounds.X > right + tolerance));
+                hasInkOutsidePaper = () => clipped;
             }
         }
         DrawRunGlyphText(graphics, resource, segment.Text, segment.X, segment.BaselineY, color, plan, segment.SyntheticItalic,
@@ -127,7 +136,7 @@ internal sealed partial class DocxRenderer
                 graphics);
         }
 
-        return hasStaticInkOutsidePaper?.Invoke() == true;
+        return hasInkOutsidePaper?.Invoke() == true;
     }
 
     private static DocxRunFontResource? ResolveFontResource(DocxTextRun run, DocxFontResources fontResources)
@@ -719,7 +728,7 @@ internal sealed partial class DocxRenderer
         double? checkBelow = null,
         MathTableClip? mathClip = null,
         TableTextClip? textClip = null,
-        double? checkAbove = null)
+        PdfRectangle? paper = null)
     {
         if (DocxInlineLineGeometry.IsNonPaintingSourceCarrier(line)) return false;
         background = ResolveParagraphBackground(line, background);
@@ -750,11 +759,11 @@ internal sealed partial class DocxRenderer
             UsesWordCompatibleAllMarkupTextProfile(markupContext), cancellationToken, background, includePaintOnlySegments: true))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (RenderTextEmissionSegment(segment, graphics, markupContext, cancellationToken, checkBelow, textClip, checkAbove))
+            if (RenderTextEmissionSegment(segment, graphics, markupContext, cancellationToken, checkBelow, textClip, paper))
             {
                 hasInkOutside = true;
                 checkBelow = null;
-                checkAbove = null;
+                paper = null;
             }
         }
         if (line.IsInlineMath && line.Math is { } inlineMath)
