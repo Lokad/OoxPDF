@@ -449,10 +449,13 @@ internal sealed partial class PptxSceneBuilder
             element.Element(PresentationNamespace + "grpSpPr")?
                 .Element(DrawingNamespace + "xfrm") ??
             element.Element(PresentationNamespace + "xfrm");
-        if (element.Name == PresentationNamespace + "pic" && IsAbsentOrEmptyTransform(transform))
+        if (element.Name == PresentationNamespace + "pic" &&
+            (transform is null || !transform.HasElements && string.IsNullOrWhiteSpace(transform.Value)))
         {
             XElement? layoutPlaceholder = PptxPlaceholderMatcher.FindPictureLayoutPlaceholder(element, placeholderSources);
-            transform = layoutPlaceholder?.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "xfrm");
+            XElement? layoutTransform = layoutPlaceholder?.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "xfrm");
+            if (transform is null || HasMatchingDefaultPictureOrientation(transform, layoutTransform))
+                transform = layoutTransform;
         }
         if (transform is null)
         {
@@ -474,6 +477,32 @@ internal sealed partial class PptxSceneBuilder
             ReadTransformRotationDegrees(transform),
             OoxXml.ReadBool(transform, "flipH"),
             OoxXml.ReadBool(transform, "flipV"));
+    }
+
+    private static bool HasMatchingDefaultPictureOrientation(XElement transform, XElement? layoutTransform)
+    {
+        foreach (XAttribute attribute in transform.Attributes())
+        {
+            if (attribute.IsNamespaceDeclaration)
+                continue;
+            if (attribute.Name.Namespace != XNamespace.None)
+                return false;
+
+            // An unmentioned axis still belongs to the layout transform.
+            string name = attribute.Name.LocalName;
+            string? inherited = (string?)layoutTransform?.Attribute(attribute.Name);
+            bool matches = name switch
+            {
+                "rot" => OoxXml.ReadOptionalLong(transform, name, -1L) == 0L &&
+                    (inherited is null || OoxXml.ReadOptionalLong(layoutTransform, name, -1L) == 0L),
+                "flipH" or "flipV" => OoxBoolean.IsXmlFalse(attribute.Value, StringComparison.Ordinal) &&
+                    (inherited is null || OoxBoolean.IsXmlFalse(inherited, StringComparison.Ordinal)),
+                _ => false
+            };
+            if (!matches)
+                return false;
+        }
+        return true;
     }
 
     private static double ReadTransformRotationDegrees(XElement transform)

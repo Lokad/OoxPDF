@@ -147,6 +147,34 @@ internal static partial class PptxImagesTests
         PdfPage emptyTransform = Render("42", null, editTransform: transform => transform.ReplaceWith(new XElement(a + "xfrm")));
         TestAssert.Equal(inherited.Content, emptyTransform.Content);
         AssertPictureFrame(emptyTransform, 72);
+        foreach (XAttribute[] attributes in new XAttribute[][]
+                 {
+                     [new("flipH", "false")], [new("flipH", "0")], [new("flipV", "0")],
+                     [new("flipH", "false"), new("flipV", "false")], [new("rot", "0")]
+                 })
+        {
+            PdfPage equivalent = Render("42", null, editTransform: ReplaceTransform(attributes));
+            TestAssert.Equal(emptyTransform.Content, equivalent.Content);
+            AssertPictureFrame(equivalent, 72);
+        }
+
+        foreach (var (axis, otherAxis) in new[] { ("flipH", "flipV"), ("flipV", "flipH") })
+        {
+            Action<XElement> layoutFlip = layout => layout.SetAttributeValue(otherAxis, "1");
+            PdfPage layoutOnly = Render("42", null, editLayoutTransform: layoutFlip);
+            PdfPage explicitOtherDefault = Render("42", null, editTransform: ReplaceTransform(new XAttribute(axis, "0")),
+                editLayoutTransform: layoutFlip);
+            TestAssert.Equal(1, layoutOnly.Images.Count);
+            TestAssert.Equal(layoutOnly.Content, explicitOtherDefault.Content);
+            TestAssert.Equal(layoutOnly.Annotations.Single(), explicitOtherDefault.Annotations.Single());
+            AssertNoPicture(Render("42", null, editTransform: ReplaceTransform(new XAttribute(otherAxis, "0")),
+                editLayoutTransform: layoutFlip));
+        }
+        AssertNoPicture(Render("42", null, editTransform: ReplaceTransform(new XAttribute("rot", "0")),
+            editLayoutTransform: layout => layout.SetAttributeValue("rot", "5400000")));
+        AssertNoPicture(Render("42", null, editTransform: ReplaceTransform(new XAttribute("flipH", "true"))));
+        AssertNoPicture(Render("42", null, editTransform: ReplaceTransform(new XAttribute("flipH", "invalid"))));
+        AssertNoPicture(Render("42", null, editTransform: ReplaceTransform(new XAttribute("rot", "invalid"))));
         AssertNoPicture(Render("43", null, editTransform: transform => transform.ReplaceWith(new XElement(a + "xfrm"))));
         AssertNoPicture(Render("42", null, editTransform: transform => transform.Element(a + "ext")!.Remove()));
         AssertNoPicture(Render("42", null, editTransform: transform =>
@@ -158,8 +186,11 @@ internal static partial class PptxImagesTests
         AssertNoPicture(Render("4294967295", null, "4294967295"));
         AssertNoPicture(Render(null, null, "0", hasSlidePlaceholder: false));
 
+        Action<XElement> ReplaceTransform(params XAttribute[] attributes) =>
+            local => local.ReplaceWith(new XElement(a + "xfrm", attributes));
+
         PdfPage Render(string? placeholderIndex, int? localX, string? layoutIndex = "42", bool hasSlidePlaceholder = true,
-            Action<XElement>? editTransform = null)
+            Action<XElement>? editTransform = null, Action<XElement>? editLayoutTransform = null)
         {
             var parts = new Dictionary<string, byte[]>(source, StringComparer.Ordinal);
             XDocument slide = ReadXml(slidePart);
@@ -170,10 +201,12 @@ internal static partial class PptxImagesTests
             if (hasSlidePlaceholder)
                 nonVisual.Element(p + "nvPr")!.Add(Placeholder(placeholderIndex));
             XDocument layout = ReadXml(layoutPart);
+            XElement layoutTransform = new(transform);
+            editLayoutTransform?.Invoke(layoutTransform);
             layout.Descendants(p + "spTree").Single().Add(new XElement(p + "sp",
                 new XElement(p + "nvSpPr", new XElement(p + "cNvPr", new XAttribute("id", 99), new XAttribute("name", "Picture placeholder")),
                     new XElement(p + "cNvSpPr"), new XElement(p + "nvPr", Placeholder(layoutIndex))),
-                new XElement(p + "spPr", new XElement(transform))));
+                new XElement(p + "spPr", layoutTransform)));
             parts[layoutPart] = TestFixtures.Utf8(layout.ToString());
             if (localX is { } x)
                 transform.Element(a + "off")!.SetAttributeValue("x", x);
