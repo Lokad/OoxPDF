@@ -2531,6 +2531,22 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(36d, lines[2].First().X);
             TestAssert.Equal(12d, lines[0].Key - lines[1].Key);
 
+            const string bookmarkStart = """<w:bookmarkStart w:id="913" w:name="BetweenOpeningDrawings"/>""";
+            const string bookmarkEnd = """<w:bookmarkEnd w:id="913"/>""";
+            const string runStart = "<w:r>", runEnd = "</w:r>";
+            string packed = left.TrimEnd()[..^runEnd.Length] + right[runStart.Length..];
+            foreach (string equivalent in new[]
+            {
+                left + bookmarkStart + bookmarkEnd + right,
+                left + bookmarkStart + right + bookmarkEnd,
+                packed
+            })
+            {
+                TestAssert.Equal(placed.Content, Render(equivalent).Content);
+                TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != unsupported),
+                    "Bookmark boundaries and equivalent run packing preserve both rectangles.");
+            }
+
             var ordinary = Render("");
             var touching = Render(left + OwnerRectangle(24, false, square, width: 420, horizontalOffset: 120));
             TestAssert.Equal(ordinary.Content, touching.Content);

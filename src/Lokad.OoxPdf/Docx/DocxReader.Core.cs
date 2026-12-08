@@ -754,7 +754,7 @@ internal sealed partial class DocxReader
             "paragraph" when anchor.Element(wp + "wrapNone") is not null =>
                 OoxUnits.ReadCoordinateEmus((string?)anchor.Element(wp + "positionV")?.Element(wp + "posOffset")) is > 0
                     ? WrapRectangleFrame.BodyForeground : WrapRectangleFrame.HiddenBodyParagraph,
-            "paragraph" when FollowsOpeningBodySquareWrapRectangle(anchor) => WrapRectangleFrame.BodyParagraphOwnerPair,
+            "paragraph" when FollowsOpeningBodySquareWrapRectangle(anchor, token) => WrapRectangleFrame.BodyParagraphOwnerPair,
             "paragraph" when ReadAnchorReferenceToken(anchor.Element(wp + "positionH")) is "margin" or "column" =>
                 WrapRectangleFrame.BodyParagraphOwner,
             _ => WrapRectangleFrame.BodyParagraph
@@ -762,32 +762,48 @@ internal sealed partial class DocxReader
         return ReadPlainWrapFill(anchor, frame, themeColors, token);
     }
 
-    private static bool FollowsOpeningBodySquareWrapRectangle(XElement anchor)
+    private static bool FollowsOpeningBodySquareWrapRectangle(XElement anchor, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
         if (anchor.Element(wp + "wrapSquare") is null ||
             anchor.Parent?.Parent?.Parent is not { } paragraph || paragraph.Name != w + "p" ||
             paragraph.Parent?.Name != w + "body") return false;
 
-        // Keep the first anchor on its existing single-shape path. Only a
-        // second drawing-only run can extend this opening prefix.
-        var prefix = paragraph.Elements().Take(4).Where(child => child.Name != w + "pPr").Take(3).ToArray();
-        if (prefix is not [var first, var second, ..] ||
-            ReadAnchor(first) is not { } firstAnchor || ReadAnchor(second) is not { } secondAnchor ||
-            anchor != secondAnchor ||
-            prefix.Length == 3 && ReadAnchor(prefix[2]) is not null) return false;
-        return IsOpeningSquare(firstAnchor) && IsOpeningSquare(secondAnchor);
-
-        XElement? ReadAnchor(XElement child) => child.Name == w + "r" &&
-            child.Elements().Where(runChild => runChild.Name != w + "rPr").Take(2).ToArray() is [var drawing] &&
-            drawing.Name == w + "drawing" && drawing.Elements().Take(2).ToArray() is [var onlyAnchor] &&
-            onlyAnchor.Name == wp + "anchor" ? onlyAnchor : null;
+        // The first anchor keeps its single-shape path. The pair owns exactly
+        // two consecutive opening drawings, regardless of their run boundaries.
+        var prefix = EnumerateOpeningBodyDrawingAnchors(paragraph, token).Take(3).ToArray();
+        return prefix is [var first, var second] && anchor == second &&
+            IsOpeningSquare(first) && IsOpeningSquare(second);
 
         bool IsOpeningSquare(XElement candidate) =>
             ReadAnchorReferenceToken(candidate.Element(wp + "positionH")) == "margin" &&
             ReadAnchorReferenceToken(candidate.Element(wp + "positionV")) == "paragraph" &&
             OoxUnits.ReadCoordinateEmus((string?)candidate.Element(wp + "positionV")?.Element(wp + "posOffset")) == 0 &&
             (string?)candidate.Element(wp + "wrapSquare")?.Attribute("wrapText") == "bothSides";
+    }
+
+    private static IEnumerable<XElement> EnumerateOpeningBodyDrawingAnchors(XElement paragraph, CancellationToken token)
+    {
+        XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
+        foreach (XElement run in paragraph.Elements())
+        {
+            token.ThrowIfCancellationRequested();
+            // Bookmark positions remain in the paragraph source. They take no space between drawings.
+            if (run.Name == w + "pPr" || DocxSourceXml.IsBookmarkMarker(run)) continue;
+            if (run.Name != w + "r") yield break;
+
+            bool hasPayload = false;
+            foreach (XElement payload in run.Elements())
+            {
+                token.ThrowIfCancellationRequested();
+                if (payload.Name == w + "rPr") continue;
+                if (payload.Name != w + "drawing" || payload.Elements().Take(2).ToArray() is not [var anchor] ||
+                    anchor.Name != wp + "anchor") yield break;
+                hasPayload = true;
+                yield return anchor;
+            }
+            if (!hasPayload) yield break;
+        }
     }
 
     private static bool IsAbsentOrFalseDrawingFlag(XAttribute? attribute) =>
@@ -902,7 +918,9 @@ internal sealed partial class DocxReader
             ReferenceEquals(paragraph, owner) && owner.Descendants(wp + "anchor").Take(2).Count() == 1;
 
         bool IsOpeningSideRectangle() =>
-            IsOpeningOwnerRun() && run.Elements().FirstOrDefault(element => element.Name != w + "rPr") == drawing &&
+            (run.Parent == owner
+                ? EnumerateOpeningBodyDrawingAnchors(owner, token).FirstOrDefault() == anchor
+                : IsOpeningOwnerRun() && run.Elements().FirstOrDefault(element => element.Name != w + "rPr") == drawing) &&
             (square || HasFullRectangularContour(anchor, anchor.Element(wp + "wrapTight")));
 
         bool IsOpeningOwnerRun()
