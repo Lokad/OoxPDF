@@ -33,15 +33,7 @@ internal sealed partial class DocxRenderer
 
         RgbColor color = ResolvePaintedRevisionColor(segment, markupContext);
         if (segment.TabLeader is { } leaderPaint)
-        {
-            double nominalSize = leaderPaint.Leader.Run.EffectiveProperties.FontSize;
-            double size = nominalSize > 0d
-                ? DocxVerticalAlignMetrics.ResolveFontSize(nominalSize, leaderPaint.Leader.Run) * segment.FontScale
-                : segment.FontSize;
-            double baseline = leaderPaint.Baseline +
-                DocxVerticalAlignMetrics.ResolveBaselineOffset(nominalSize, leaderPaint.Leader.Run) * segment.FontScale;
-            PaintTabLeader(graphics, segment.X, baseline, size, leaderPaint);
-        }
+            PaintTabLeader(graphics, segment.X, segment.FontSize, segment.FontScale, leaderPaint);
         if (segment.Role == DocxTextSegmentRole.JustificationSpace)
         {
             if (segment.Resource is { } spaceResource)
@@ -407,11 +399,9 @@ internal sealed partial class DocxRenderer
             }
             if (includePaintOnlySegments && segment.TabLeader is { } leader && emissionSegments.Count > firstEmission)
             {
-                var style = leader.Run.EffectiveProperties;
-                var font = ResolveFontResource(leader.Run, fontResources)?.Embedded.Font;
                 emissionSegments[firstEmission] = emissionSegments[firstEmission] with
                 {
-                    TabLeader = new(leader, font, line.BaselineY - baselineOffsetY, ResolveRunTextColor(style, background))
+                    TabLeader = ResolveTabLeaderPaint(leader, fontResources, line.BaselineY - baselineOffsetY, background)
                 };
             }
         }
@@ -461,10 +451,18 @@ internal sealed partial class DocxRenderer
         return emissionSegments;
     }
 
-    private static void PaintTabLeader(PdfGraphicsBuilder graphics, double fieldX, double baseline,
-        double fontSize, DocxTabLeaderPaint paint)
+    private static DocxTabLeaderPaint ResolveTabLeaderPaint(DocxTabLeader leader, DocxFontResources fontResources,
+        double baseline, RgbColor? background) =>
+        new(leader, ResolveFontResource(leader.Run, fontResources)?.Embedded.Font, baseline,
+            ResolveRunTextColor(leader.Run.EffectiveProperties, background));
+
+    private static void PaintTabLeader(PdfGraphicsBuilder graphics, double fieldX, double fallbackSize,
+        double fontScale, DocxTabLeaderPaint paint)
     {
-        var (leader, font, _, color) = paint;
+        var (leader, font, lineBaseline, color) = paint;
+        double nominalSize = leader.Run.EffectiveProperties.FontSize;
+        double fontSize = nominalSize > 0d ? DocxVerticalAlignMetrics.ResolveFontSize(nominalSize, leader.Run) * fontScale : fallbackSize;
+        double baseline = lineBaseline + DocxVerticalAlignMetrics.ResolveBaselineOffset(nominalSize, leader.Run) * fontScale;
         bool roundDots = leader.Glyph == '.';
         double width = leader.Width;
         // The tab run supplies the glyph advance and its ink position. Paint
@@ -731,15 +729,24 @@ internal sealed partial class DocxRenderer
             return false;
         }
         RenderMarkupIndicators(line, graphics, fontResources, markupContext, pageNumber, pageCount, cancellationToken);
+        double fontScale = ResolveTextEmissionFontScale(markupContext);
+        double baselineOffset = ResolveTextEmissionBaselineOffset(markupContext);
+        double xOffset = ResolveTextEmissionXOffset(markupContext);
+        foreach (var (endOffset, leader) in line.BlankTabLeaders)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            PaintTabLeader(graphics, line.X + endOffset + xOffset, line.FontSize * fontScale, fontScale,
+                ResolveTabLeaderPaint(leader, fontResources, line.BaselineY - baselineOffset, background));
+        }
         bool hasInkOutside = false;
         foreach (DocxTextEmissionSegment segment in CreateTextEmissionSegments(
             line,
             fontResources,
             pageNumber,
             pageCount,
-            ResolveTextEmissionFontScale(markupContext),
-            ResolveTextEmissionBaselineOffset(markupContext),
-            ResolveTextEmissionXOffset(markupContext),
+            fontScale,
+            baselineOffset,
+            xOffset,
             UsesWordCompatibleAllMarkupTextProfile(markupContext), cancellationToken, background, includePaintOnlySegments: true))
         {
             cancellationToken.ThrowIfCancellationRequested();

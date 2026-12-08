@@ -1454,6 +1454,8 @@
     "DocxSyntheticHeaderFooterDistancesUsePageMarginTokens"
   ],
   "docx-static-tab-fields": [
+    "=DocxBlankBodyTabsPaintUnderscoreBandsWithoutAddingText",
+    "=DocxPlainTabLeadersPaintWithoutChangingTextOrTabStops",
     "=DocxFittingDecimalTabsRetainMathPicturesAndNumericAnchors",
     "=DocxImplicitDecimalCellTabsMatchExplicitFieldPlacement",
     "=DocxLogicalTabsPreserveComposedFractionsAndFieldPlacement",

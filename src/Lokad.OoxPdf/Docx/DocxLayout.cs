@@ -4456,6 +4456,8 @@ internal sealed partial class DocxLayoutEngine
                         FirstLineInsetPoints: firstLine ? (double?)baselineOffset : null)
                     {
                         FrameOriginOffsetX = lineFrame.X - lineShape.X,
+                        BlankTabLeaders = firstLine && lastLine && followingFragments.Count == 0
+                            ? ResolveBlankTabLeaders(paragraph, line, availableWidth, paragraphTabs, defaultParagraphTab, cancellationToken) : [],
                         WrapGapOffsetsX = followingFragments.Count == 0 ? [] : lineFrame.MeasureGapOffsets(lineShape.X),
                         ParagraphTopBorderFrame = !startsBorderGroup || groupedBorder is null ? null :
                             CreateParagraphTopBorderFrame(paragraph, groupedBorder, lineFrame.X, lineFrame.Width, lineShape.X, baselineOffset),

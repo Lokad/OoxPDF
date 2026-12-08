@@ -149,6 +149,32 @@ internal sealed partial class DocxLayoutEngine
 
     }
 
+    private static IReadOnlyList<(double EndOffset, DocxTabLeader Leader)> ResolveBlankTabLeaders(
+        DocxParagraph paragraph, DocxWrappedTextLine line, double availableWidth,
+        IReadOnlyList<DocxTabStop> tabStops, double defaultTabStopPoints, CancellationToken cancellationToken)
+    {
+        tabStops = line.TabStopsOverride ?? tabStops;
+        if (line.Text.Length == 0 || line.Text.AsSpan().ContainsAnyExcept('\t') ||
+            !tabStops.Any(stop => stop.LeaderValue == "underscore") ||
+            paragraph.InlineReferences.Count != 0 || !DocxPlainBodyFrame.IsPlainParagraph(paragraph)) return [];
+
+        List<(double EndOffset, DocxTabLeader Leader)>? leaders = null;
+        double advance = 0d;
+        foreach (var span in line.Spans)
+        foreach (char _ in span.Text)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var stop = ResolveNextTabStop(advance, tabStops, defaultTabStopPoints);
+            var (start, end) = GetAlignedTabFieldBounds(stop, 0d, null);
+            if (end > availableWidth || stop.Kind is not (DocxTabStopKind.Left or DocxTabStopKind.Right)) return [];
+            if (stop.LeaderValue == "underscore" && DocxTabLeader.Create(stop.LeaderValue, span.StyleRun, start - advance) is { } leader)
+                (leaders ??= []).Add((start, leader));
+            else if (!HasNoTabLeader(stop.LeaderValue)) return [];
+            advance = end;
+        }
+        return leaders is null ? [] : leaders;
+    }
+
     private static double MeasureTextSpans(
         IReadOnlyList<DocxTextSpan> spans,
         double fontSize,
