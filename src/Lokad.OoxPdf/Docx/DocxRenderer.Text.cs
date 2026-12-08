@@ -732,7 +732,7 @@ internal sealed partial class DocxRenderer
         double fontScale = ResolveTextEmissionFontScale(markupContext);
         double baselineOffset = ResolveTextEmissionBaselineOffset(markupContext);
         double xOffset = ResolveTextEmissionXOffset(markupContext);
-        foreach (var (endOffset, leader) in line.BlankTabLeaders)
+        foreach (var (endOffset, leader) in line.LineEndTabLeaders)
         {
             cancellationToken.ThrowIfCancellationRequested();
             PaintTabLeader(graphics, line.X + endOffset + xOffset, line.FontSize * fontScale, fontScale,

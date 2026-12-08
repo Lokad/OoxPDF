@@ -3940,16 +3940,25 @@ internal sealed partial class DocxLayoutEngine
                     }
                     return true;
                 }
-                (DocxParagraphLineShape Shape, double X, double Width) ShapeFragment(DocxWrappedTextLine fragment,
-                    double frameX, double frameWidth, bool first, bool final, double inlineWidth)
+                bool? isPlainTabOwner = null;
+                (DocxParagraphLineShape Shape, double X, double Width, (double EndOffset, DocxTabLeader? Leader)? TerminalTab)
+                    ShapeFragment(DocxWrappedTextLine fragment,
+                        double frameX, double frameWidth, bool first, bool final, double inlineWidth, bool ordinaryBodyLine = false)
                 {
                     double textInset = first ? textStartOffset : continuationTextStartOffset;
                     double available = Math.Max(1d, frameWidth - textInset - rightInset);
-                    // Center/right alignment measures drawable ink, leaving trailing spaces
-                    // in the fragment without aligning against them.
-                    double alignmentShift = effective.Alignment is DocxTextAlignment.Center or DocxTextAlignment.Right
-                        ? Math.Max(0d, available - (DrawableAdvance(fragment) + inlineWidth)) : 0d;
-                    if (effective.Alignment == DocxTextAlignment.Center) alignmentShift /= 2d;
+                    var terminalTab = ordinaryBodyLine && inlineWidth == 0d && fragment.Text.EndsWith('\t') &&
+                        (isPlainTabOwner ??= paragraph is { InlineReferences.Count: 0, DrawingOwners.Count: 0 } &&
+                            DocxPlainBodyFrame.HasPlainTextContent(paragraph))
+                        ? ResolveTerminalBodyTab(fragment, available, paragraphFontSize, textMeasurer, paragraphTabs)
+                        : null;
+                    // A fitting terminal tab takes part in alignment. Ordinary
+                    // trailing spaces leave the prior drawable advance in place.
+                    bool center = effective.Alignment == DocxTextAlignment.Center ||
+                        terminalTab is not null && effective.AlignmentValue == "distribute";
+                    double alignmentShift = center || effective.Alignment == DocxTextAlignment.Right
+                        ? Math.Max(0d, available - (terminalTab?.EndOffset ?? DrawableAdvance(fragment) + inlineWidth)) : 0d;
+                    if (center) alignmentShift /= 2d;
                     double textX = frameX + textInset + alignmentShift;
                     double labelX = frameX + labelStartOffset;
                     // A plain aligned list line moves its first-line indent with the
@@ -3962,7 +3971,7 @@ internal sealed partial class DocxLayoutEngine
                     var shape = CreateParagraphLineShape(paragraph, fragment, firstRun, first, final,
                         labelX, textX, available, paragraphFontSize, textMeasurer,
                         paragraphTabs, defaultParagraphTab, CurrentPageNumber(), inlineWidth);
-                    return (shape, textX, available);
+                    return (shape, textX, available, terminalTab);
                 }
                 DocxParagraph? followingBreakSpillParagraph = elementIndex + 1 < document.BodyElements.Count &&
                     document.BodyElements[elementIndex + 1] is DocxPageBreakElement { BreakParagraph: { } breakParagraph } &&
@@ -4444,8 +4453,9 @@ internal sealed partial class DocxLayoutEngine
                     double inlineWidth = (midLinePlan?.LineImageWidths[lineIndex] ?? 0d) +
                         (inlineMath?.LineIndex == lineIndex ? inlineMath.Width : 0d);
                     var followingFragments = line.FollowingFragments;
-                    var (lineShape, lineX, availableWidth) = ShapeFragment(line, lineFrame.X, lineFrame.Width,
-                        firstLine, lastLine && followingFragments.Count == 0, inlineWidth);
+                    var (lineShape, lineX, availableWidth, terminalTab) = ShapeFragment(line, lineFrame.X, lineFrame.Width,
+                        firstLine, lastLine && followingFragments.Count == 0, inlineWidth,
+                        ordinaryBodyLine: wrapBands is null && followingFragments.Count == 0);
                     paragraphWidth = availableWidth;
                     if (followingFragments.Count != 0)
                     {
@@ -4551,8 +4561,9 @@ internal sealed partial class DocxLayoutEngine
                         FirstLineInsetPoints: firstLine ? (double?)baselineOffset : null)
                     {
                         FrameOriginOffsetX = lineFrame.X - lineShape.X,
-                        BlankTabLeaders = firstLine && lastLine && followingFragments.Count == 0
-                            ? ResolveBlankTabLeaders(paragraph, line, availableWidth, paragraphTabs, defaultParagraphTab, cancellationToken) : [],
+                        LineEndTabLeaders = terminalTab is { Leader: { } leader } tab ? [(tab.EndOffset, leader)] :
+                            firstLine && lastLine && followingFragments.Count == 0
+                                ? ResolveBlankTabLeaders(paragraph, line, availableWidth, paragraphTabs, defaultParagraphTab, cancellationToken) : [],
                         WrapGapOffsetsX = followingFragments.Count == 0 ? [] : lineFrame.MeasureGapOffsets(lineShape.X),
                         ParagraphTopBorderFrame = !startsBorderGroup || groupedBorder is null ? null :
                             CreateParagraphTopBorderFrame(paragraph, groupedBorder, lineFrame.X, lineFrame.Width, lineShape.X, baselineOffset),

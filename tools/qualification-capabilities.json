@@ -1453,6 +1453,17 @@
     "DocxSyntheticHeaderAndFooterRenderOnPage",
     "DocxSyntheticHeaderFooterDistancesUsePageMarginTokens"
   ],
+  "docx-terminal-body-tabs": [
+    "=DocxTerminalBodyTabLeadersPreserveAlignedTextAndFollowingSoftBreakLine",
+    "=DocxDottedTabLeaderPaintPreservesTextAndTabs",
+    "=DocxPlainTabLeadersPaintWithoutChangingTextOrTabStops",
+    "=DocxBlankBodyTabsPaintUnderscoreBandsWithoutAddingText",
+    "=DocxTabCascadeLayeredSourcesMatchFlattenedPaint",
+    "=DocxDefaultTabsCrossLineEdgeWithoutDroppingContinuationIndent",
+    "=DocxOrdinaryHangingTabUsesContinuationOriginUnlessSuppressed",
+    "=DocxStaticRightTabsFitTheExactAuthoredFrameEdge",
+    "=DocxTabLeadersPreserveComposedFields"
+  ],
   "docx-static-tab-fields": [
     "=DocxBlankBodyTabsPaintUnderscoreBandsWithoutAddingText",
     "=DocxPlainTabLeadersPaintWithoutChangingTextOrTabStops",

@@ -1,5 +1,6 @@
 using Lokad.OoxPdf.Docx;
 using Lokad.OoxPdf.Ooxml;
+using Lokad.OoxPdf.Pdf;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -83,10 +84,10 @@ internal static class DocxTabCascadeTests
             TestAssert.True(CountDashedStrokes(dotted.Content) == CountDashedStrokes(plain.Content) + 1,
                 $"The dotted tab should add one dashed stroke in {container}/{mode}.");
         }
-
-        static int CountDashedStrokes(string paint) =>
-            paint.Split('\n').Count(operation => operation.AsSpan().TrimEnd().EndsWith("] 0 d", StringComparison.Ordinal));
     }
+
+    private static int CountDashedStrokes(string paint) =>
+        paint.Split('\n').Count(operation => operation.AsSpan().TrimEnd().EndsWith("] 0 d", StringComparison.Ordinal));
 
     public static void DocxPlainTabLeadersPaintWithoutChangingTextOrTabStops()
     {
@@ -156,6 +157,98 @@ internal static class DocxTabCascadeTests
         static void AssertLeaderColor(string content, string color, bool expected) =>
             TestAssert.Equal(expected, content.Contains(color + " rg", StringComparison.Ordinal) ||
                 content.Contains(color + " RG", StringComparison.Ordinal));
+    }
+
+    public static void DocxTerminalBodyTabLeadersPreserveAlignedTextAndFollowingSoftBreakLine()
+    {
+        const double left = 72d;
+        const double available = 180d;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = new DocxRenderer(resolver, mode, mode == OoxPdfDocxMarkupMode.Final
+                ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout : OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
+            foreach (var (alignment, tabAlignment, stop, softBreak) in new[]
+            {
+                ("left", "left", 72, false),
+                ("distribute", "left", 72, false),
+                ("distribute", "right", 144, false),
+                ("center", "left", 72, false),
+                ("right", "left", 72, false),
+                ("center", "left", 72, true),
+                ("right", "left", 72, true)
+            })
+            {
+                var dotted = Render("dot");
+                var plain = Render("none");
+                TestAssert.Equal(1, CountDashedStrokes(dotted.Content));
+                TestAssert.Equal(0, CountDashedStrokes(plain.Content));
+                var dottedText = PaintText(dotted).ToArray();
+                TestAssert.True(dottedText.SequenceEqual(PaintText(plain)),
+                    "Adding dots preserves the complete text and its origins.");
+                TestAssert.Equal(softBreak ? "NameXY" : "Name",
+                    string.Concat(dottedText.Select(show => show.Text)).Replace(" ", "", StringComparison.Ordinal));
+                TestAssert.Equal(plain.Annotations.Count, dotted.Annotations.Count);
+                double expectedX = left + (alignment switch
+                {
+                    "center" or "distribute" => (available - stop) / 2d,
+                    "right" => available - stop,
+                    _ => 0d
+                });
+                var name = PortableRenderingTests.ReadPaintedSourceLabel(dotted, "Name");
+                TestAssert.True(Math.Abs(name[0].Origin.X - expectedX) < .003d,
+                    $"The {alignment} paragraph aligns Name using its {stop}pt terminal stop.");
+
+                if (softBreak)
+                {
+                    var following = PortableRenderingTests.ReadPaintedSourceLabel(dotted, "XY");
+                    var untabbed = Render("none", includeTab: false);
+                    TestAssert.True(following[0].Origin.Y < name[0].Origin.Y && following.SequenceEqual(
+                        PortableRenderingTests.ReadPaintedSourceLabel(untabbed, "XY")),
+                        "The terminal tab does not move the next soft-break line in either axis.");
+                }
+
+                PdfPage Render(string leader, bool includeTab = true) => renderer.RenderPagesAsync(
+                    ReadTerminal(alignment, tabAlignment, stop, leader, softBreak, includeTab, mode), null, default)
+                    .ToBlockingEnumerable().Single();
+            }
+
+            var overwide = renderer.RenderPagesAsync(
+                ReadTerminal("right", "right", 181, "dot", false, true, mode), null, default)
+                .ToBlockingEnumerable().Single();
+            TestAssert.Equal(0, CountDashedStrokes(overwide.Content));
+            TestAssert.Equal("Name", string.Concat(PaintText(overwide).Select(show => show.Text)).Trim());
+        }
+
+        static IEnumerable<(string Text, double X, double Y)> PaintText(PdfPage page) =>
+            DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, true, includeTextTransforms: true)
+                .Select(show => (show.Text, show.X, show.Y));
+
+        static DocxDocument ReadTerminal(string alignment, string tabAlignment, int stop, string leader,
+            bool softBreak, bool includeTab, OoxPdfDocxMarkupMode mode)
+        {
+            string tabs = includeTab ? $"""<w:tabs><w:tab w:val="{tabAlignment}" w:leader="{leader}" w:pos="{stop * 20}"/></w:tabs>""" : "";
+            string tab = includeTab ? "<w:tab/>" : "";
+            string following = softBreak ? "<w:br/><w:t>XY</w:t>" : "";
+            var parts = new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/document.xml"] = $"""
+                    <w:document xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:body>
+                      <w:p><w:pPr>{tabs}<w:spacing w:before="0" w:after="0"/>
+                        <w:ind w:right="5760"/><w:jc w:val="{alignment}"/></w:pPr>
+                        <w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>Name</w:t>{tab}{following}</w:r>
+                      </w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/>
+                        <w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440"/>
+                      </w:sectPr>
+                    </w:body></w:document>
+                    """
+            };
+            using var input = TestFixtures.CreateZipPackage(parts);
+            using var package = OoxPackage.Open(input, default);
+            return new DocxReader().Read(package, null, default, mode);
+        }
     }
 
     private static DocxParagraph Owner(DocxDocument document) =>

@@ -175,6 +175,24 @@ internal sealed partial class DocxLayoutEngine
         return leaders is null ? [] : leaders;
     }
 
+    private static (double EndOffset, DocxTabLeader? Leader)? ResolveTerminalBodyTab(
+        DocxWrappedTextLine line, double availableWidth,
+        double fontSize, IDocxTextMeasurer textMeasurer, IReadOnlyList<DocxTabStop> tabStops)
+    {
+        int tab = line.Text.IndexOf('\t');
+        if (tab <= 0 || tab != line.Text.Length - 1 || string.IsNullOrWhiteSpace(line.Text)) return null;
+
+        var fields = SplitTabFields(line.Spans);
+        if (fields.Count != 2 || fields[1].TabRun is not { } tabRun) return null;
+        double advance = MeasureTextFieldSpans(fields[0].Spans, fontSize, textMeasurer).Width;
+        var authored = FindNextAuthoredTabStop(advance, line.TabStopsOverride ?? tabStops);
+        if (authored is not { Kind: DocxTabStopKind.Left or DocxTabStopKind.Right } stop ||
+            !(HasNoTabLeader(stop.LeaderValue) || stop.LeaderValue == "dot") ||
+            !TryFitAlignedTabField(stop, 0d, null, advance, availableWidth, out double end)) return null;
+
+        return (end, DocxTabLeader.Create(stop.LeaderValue, tabRun, end - advance));
+    }
+
     private static double MeasureTextSpans(
         IReadOnlyList<DocxTextSpan> spans,
         double fontSize,
@@ -716,6 +734,13 @@ internal sealed partial class DocxLayoutEngine
 
     private static DocxResolvedTabStop ResolveNextTabStop(double width, IReadOnlyList<DocxTabStop> tabStops, double defaultTabStopPoints)
     {
+        if (FindNextAuthoredTabStop(width, tabStops) is { } stop) return stop;
+        double defaultStop = defaultTabStopPoints > 0d ? defaultTabStopPoints : WordDefaultTabStopPoints;
+        return new DocxResolvedTabStop((Math.Floor(width / defaultStop) + 1d) * defaultStop, DocxTabStopKind.Left);
+    }
+
+    private static DocxResolvedTabStop? FindNextAuthoredTabStop(double width, IReadOnlyList<DocxTabStop> tabStops)
+    {
         foreach (DocxTabStop tabStop in tabStops.OrderBy(tabStop => tabStop.PositionPoints))
         {
             if (tabStop.PositionPoints is { } position && position > width + 0.001d)
@@ -728,8 +753,7 @@ internal sealed partial class DocxLayoutEngine
             }
         }
 
-        double defaultStop = defaultTabStopPoints > 0d ? defaultTabStopPoints : WordDefaultTabStopPoints;
-        return new DocxResolvedTabStop((Math.Floor(width / defaultStop) + 1d) * defaultStop, DocxTabStopKind.Left);
+        return null;
     }
 
     // RV05: ordered inline atoms (body path). Images carrying a recorded source run
