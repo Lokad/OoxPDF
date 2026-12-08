@@ -1951,20 +1951,19 @@ internal sealed partial class DocxRenderer
             RenderLayoutItems(staticItems, graphics, pageImages, fontResources, markupContext, diagnosticSink,
                 pageNumber, layout.Pages.Count, cancellationToken, imageCache, ref imageIndex, navigation,
                 checkStaticText: true);
-            // Foreground drawings paint in front of their header or footer.
-            // Body content paints over the completed static story layer.
-            RenderFloatingDrawings(
-                drawingPages.Static.Get(pageIndex).Ahead,
-                graphics,
-                pageImages,
-                fontResources,
-                markupContext,
-                pageNumber,
-                layout.Pages.Count,
-                diagnosticSink,
-                cancellationToken,
-                imageCache, ref imageIndex,
-                navigation);
+            var staticForeground = drawingPages.Static.Get(pageIndex).Ahead;
+            // Word paints these fixed page-relative boxes with their story.
+            // Keep overlapping peers together in their authored z-order.
+            bool paintsFixedStaticStory = staticForeground.Length != 0 && staticForeground.All(placed =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var drawing = placed.Drawing;
+                return (drawing.HasFixedTextBoxFlowClip || drawing.TextBoxVerticalAnchor is not null) &&
+                    drawing is { WrapKind: DocxFloatingWrapKind.None, Image: null, Revisions.Count: 0,
+                        EffectiveHorizontalRelativeFromValue: "page", EffectiveVerticalRelativeFromValue: "page" };
+            });
+            if (paintsFixedStaticStory)
+                PaintStaticForeground();
             RenderLayoutItems(layoutPage.Items, graphics, pageImages, fontResources, markupContext, diagnosticSink,
                 pageNumber, layout.Pages.Count, cancellationToken, imageCache, ref imageIndex, navigation,
                 bodyPartName: document.MainPartName);
@@ -2014,6 +2013,8 @@ internal sealed partial class DocxRenderer
                 cancellationToken,
                 imageCache, ref imageIndex,
                 navigation);
+            if (!paintsFixedStaticStory)
+                PaintStaticForeground();
             IReadOnlyList<PdfLinkAnnotation> annotations = CreateHyperlinkAnnotations(
                 layoutPage, pageIndex, pageNumber, layout.Pages.Count, navigation.InlinePictures, staticItems, noteTables, navigation.DrawingUris);
             string content = graphics.ToString();
@@ -2034,6 +2035,10 @@ internal sealed partial class DocxRenderer
                 fontResources.FallbackFontResources,
                 graphics.Groups,
                 graphics.ShadingPatterns);
+
+            void PaintStaticForeground() => RenderFloatingDrawings(staticForeground, graphics, pageImages,
+                fontResources, markupContext, pageNumber, layout.Pages.Count, diagnosticSink, cancellationToken,
+                imageCache, ref imageIndex, navigation);
         }
 
         void PaintPageBackground(DocxLayoutPage page, PdfGraphicsBuilder graphics)

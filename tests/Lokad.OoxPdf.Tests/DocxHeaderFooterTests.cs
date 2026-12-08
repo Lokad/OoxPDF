@@ -12,12 +12,13 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static partial class DocxHeaderFooterTests
 {
-    public static void DocxStaticForegroundDrawingsPaintBeforeBodyProse()
+    public static void DocxFixedStaticForegroundDrawingsPaintBeforeBodyProse()
     {
         const string header = "HEADER TEXT", footer = "FOOTER TEXT", body = "VISIBLE BODY";
         const string headerBox = "HEADER ART", footerBox = "FOOTER ART", bodyBox = "BODY ART";
         var opaqueHeader = Box(headerBox, horizontalOffset: 10, verticalOffset: 10) with
         {
+            HasFixedTextBoxFlowClip = true,
             TextBoxBackingFill = (new(238, 238, 238), 1d)
         };
         var settings = DocxPageSettings.Empty with
@@ -29,7 +30,7 @@ internal static partial class DocxHeaderFooterTests
             HeaderFloatingDrawingsByType = new Dictionary<string, IReadOnlyList<DocxFloatingDrawing>> { ["default"] = [opaqueHeader] },
             FooterFloatingDrawingsByType = new Dictionary<string, IReadOnlyList<DocxFloatingDrawing>>
             {
-                ["default"] = [Box(footerBox, horizontalOffset: 200, verticalOffset: 245)]
+                ["default"] = [Box(footerBox, horizontalOffset: 200, verticalOffset: 245) with { HasFixedTextBoxFlowClip = true }]
             }
         };
         var document = new DocxDocument(360d, 360d, 30d, 30d, 40d, 30d, settings, [], [], [], [Paragraph(body)])
@@ -54,7 +55,22 @@ internal static partial class DocxHeaderFooterTests
             TestAssert.True(PaintOffset(header) < fill.Position && fill.Position < PaintOffset(headerBox) &&
                 PaintOffset(headerBox) < bodyPaint && PaintOffset(footer) < PaintOffset(footerBox) &&
                 PaintOffset(footerBox) < bodyPaint && bodyPaint < PaintOffset(bodyBox),
-                "Each foreground float paints over its own story, and the body paints over the static stories.");
+                "Fixed page-relative boxes paint with their stories before body content.");
+
+            var mixed = document with
+            {
+                PageSettings = settings with
+                {
+                    FooterFloatingDrawingsByType = new Dictionary<string, IReadOnlyList<DocxFloatingDrawing>>
+                    {
+                        ["default"] = [Box(footerBox, horizontalOffset: 200, verticalOffset: 245) with { UsesTextBoxShapeAutoFit = true }]
+                    }
+                }
+            };
+            page = renderer.RenderPagesAsync(mixed, null, default).ToBlockingEnumerable().Single();
+            frames = DocxNoteClippingTests.ReadPhysicalPaintFrames(page).ToArray();
+            TestAssert.True(PaintOffset(bodyBox) < PaintOffset(headerBox) && PaintOffset(headerBox) < PaintOffset(footerBox),
+                "Mixed foreground boxes retain their paint order as a group.");
 
             int PaintOffset(string label) => frames.Single(frame =>
                 DocxCommentsTests.ReadEmbeddedGlyphTextShows(new PdfPage(page.Width, page.Height, frame.Block, page.Fonts))
