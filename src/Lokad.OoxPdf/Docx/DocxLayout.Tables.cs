@@ -2334,6 +2334,25 @@ internal sealed partial class DocxLayoutEngine
         return height + (reserveClosing && rowIndex < frame.Context.RowCount - 1 ? border.ContinuationGap : 0d);
     }
 
+    private static double ResolveLeadingTableGridX(DocxTable table, double tableX, double indentPoints,
+        double scale, bool anchorAuthoredCellText)
+    {
+        if (table.Rows.FirstOrDefault()?.Cells.FirstOrDefault() is not { } firstCell) return tableX;
+        if (table.UseLegacyTableGrid)
+        {
+            DocxTableCellBorder? outerLeft = DocxTableBorderGeometry.Find(firstCell.Borders, "left") ??
+                DocxTableBorderGeometry.Find(firstCell.Borders, "start");
+            return tableX + DocxTableBorderGeometry.ResolveVisibleWidth(outerLeft) / 2d * scale;
+        }
+
+        if (firstCell.GridAnchorMargins?.LeftPoints is { } gridAnchor) return tableX - gridAnchor * scale;
+        // An authored zero indent still places text at the leading anchor.
+        if (indentPoints != 0d || table.IndentPoints is not null ||
+            anchorAuthoredCellText && firstCell.Margins.LeftPoints is not null)
+            return tableX - ResolveTableCellHorizontalEdgeInset(firstCell, "left", firstCell.Margins.LeftPoints, scale);
+        return tableX;
+    }
+
     private static DocxResolvedTableGrid ResolveTableGrid(DocxTable table, double x, double availableWidth,
         double fixedScale, IDocxTextMeasurer? textMeasurer, double defaultTabStopPoints, DocxPageNumber? pageNumber,
         int? pageCount, IReadOnlyDictionary<string, string>? commentMarkerLabels,
@@ -2357,32 +2376,9 @@ internal sealed partial class DocxLayoutEngine
         // including zero and visible borders. The same grid shift owns all cells.
         // A shared grid shift keeps rows, images and annotations in one frame.
         // Bare tables with unset margins retain their existing fallback.
-        double gridX = tableX;
-        if (alignToLeading && table.Rows.FirstOrDefault()?.Cells.FirstOrDefault() is { } firstCell)
-        {
-            if (table.UseLegacyTableGrid)
-            {
-                DocxTableCellBorder? outerLeft = DocxTableBorderGeometry.Find(firstCell.Borders, "left") ?? DocxTableBorderGeometry.Find(firstCell.Borders, "start");
-                gridX = tableX + DocxTableBorderGeometry.ResolveVisibleWidth(outerLeft) / 2d * fixedScale;
-            }
-            else if (firstCell.GridAnchorMargins?.LeftPoints is { } gridAnchor)
-            {
-                gridX = tableX - gridAnchor * fixedScale;
-            }
-            else if (indentPoints != 0d)
-            {
-                gridX = tableX - ResolveTableCellHorizontalEdgeInset(firstCell, "left", firstCell.Margins.LeftPoints, fixedScale);
-            }
-            else if (table.IndentPoints is not null ||
-                anchorAuthoredCellText && firstCell.Margins.LeftPoints is not null)
-            {
-                // Resolved indentation, including explicit zero, owns the text
-                // anchor in every container. Without it, independent containers
-                // keep their grid origin; flowing stories retain their existing
-                // authored-margin fallback and its separate qualification.
-                gridX = tableX - ResolveTableCellHorizontalEdgeInset(firstCell, "left", firstCell.Margins.LeftPoints, fixedScale);
-            }
-        }
+        double gridX = alignToLeading
+            ? ResolveLeadingTableGridX(table, tableX, indentPoints, fixedScale, anchorAuthoredCellText)
+            : tableX;
         // A hanging table moves into the margin without enlarging the container
         // basis for percentage widths. Positive indentation still consumes it.
         double tableAvailableWidth = Math.Max(1d, availableWidth - Math.Max(0d, indentPoints));
@@ -2394,20 +2390,22 @@ internal sealed partial class DocxLayoutEngine
             table is { LayoutValue: "fixed", HasExplicitGrid: true, EffectivePreferredWidth: (DocxTableWidthKind.Auto, not > 0d) } &&
             gridPoints.Count > 1 && gridTableWidth > tableAvailableWidth &&
             gridTableWidth - gridPoints[^1] < tableAvailableWidth && gridPoints.All(width => width > 0d) &&
-            HasConsistentFixedTracks())
+            HasConsistentFixedTracks(table))
             return new DocxResolvedTableGrid(gridX, gridTableWidth, gridPoints, 1d, gridPoints);
 
-        bool HasConsistentFixedTracks()
+        bool HasConsistentFixedTracks(DocxTable fixedTable)
         {
-            foreach (DocxTableRow row in table.Rows)
+            foreach (DocxTableRow row in fixedTable.Rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (row.GridBefore != 0 || row.Cells.Count != gridPoints.Count || table.ResolveCellSpacing(row) is > 0d)
+                if (row.GridBefore != 0 || row.Cells.Count != fixedTable.ColumnWidthsPoints.Count ||
+                    fixedTable.ResolveCellSpacing(row) is > 0d)
                     return false;
                 for (int column = 0; column < row.Cells.Count; column++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (row.Cells[column] is not { GridSpan: 1, HasVerticalMerge: false, PreferredWidthKind: DocxTableWidthKind.Dxa } cell ||
-                        cell.PreferredWidthPoints != table.ColumnWidthsPoints[column])
+                        cell.PreferredWidthPoints != fixedTable.ColumnWidthsPoints[column])
                         return false;
                 }
             }
@@ -2583,38 +2581,71 @@ internal sealed partial class DocxLayoutEngine
                 }
             }
 
+            return TryTransferColumnSlack(widths, floors, required);
+        }
+
+        bool TryTransferColumnSlack(double[] widths, double[] floors, double required)
+        {
             double available = 0d;
             for (int column = 0; column < widths.Length; column++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 available += Math.Max(0d, widths[column] - floors[column]);
+            }
             if (available < required) return false;
 
-            double remainingShare = (available - required) / available;
+            double remainingShare = available > 0d ? (available - required) / available : 0d;
             for (int column = 0; column < widths.Length; column++)
                 widths[column] = floors[column] + Math.Max(0d, widths[column] - floors[column]) * remainingShare;
             return true;
         }
 
-        double? MeasureDonorWidth(DocxTableCell cell, DocxPageNumber? rowPageNumber, IDocxTextMeasurer? measurer)
+        double? MeasureDonorWidth(DocxTableCell cell, DocxPageNumber? rowPageNumber, IDocxTextMeasurer? measurer,
+            bool allowFixedNestedTables = false)
         {
             // The intrinsic text minimum assumes ordinary horizontal wrapping.
             if (!cell.HasHorizontalTextDirection || cell.FitText || cell.NoWrapSuppressesTextWrapping || cell.UsesFixedRowLayout)
                 return null;
 
             double paragraphInsets = 0d;
+            double nestedMinimum = 0d;
             foreach (DocxBodyElement element in DocxTableCellContent.GetBodyElements(cell))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (allowFixedNestedTables && element is DocxTableElement nested &&
+                    MeasureFixedNestedWidth(nested.Table) is double nestedWidth)
+                {
+                    nestedMinimum = Math.Max(nestedMinimum, nestedWidth);
+                    continue;
+                }
                 if (element is not DocxParagraphElement { Paragraph: { ListLabel: null } paragraph }) return null;
                 double start = Math.Max(GetParagraphTextStartOffset(paragraph, fixedScale),
                     GetParagraphFirstLineIndentOffset(paragraph, fixedScale));
                 paragraphInsets = Math.Max(paragraphInsets, start + Math.Max(0d, GetParagraphRightInset(paragraph, fixedScale)));
             }
 
-            double? content = MeasureTableCellMinContentWidth(cell, measurer, rowPageNumber, pageCount,
-                fixedScale, commentMarkerLabels, mathEquations, cancellationToken);
-            return content + paragraphInsets +
+            if (MeasureTableCellMinContentWidth(cell, measurer, rowPageNumber, pageCount,
+                fixedScale, commentMarkerLabels, mathEquations, cancellationToken) is not double content) return null;
+
+            double minimum = Math.Max(content + paragraphInsets, nestedMinimum);
+            // Cell layout reserves at least one point for the content frame.
+            if (allowFixedNestedTables) minimum = Math.Max(1d, minimum);
+            return minimum +
                 ResolveTableCellHorizontalEdgeInset(cell, "left", cell.Margins.LeftPoints, fixedScale) +
                 ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, fixedScale);
+        }
+
+        double? MeasureFixedNestedWidth(DocxTable nested)
+        {
+            if (nested is not { LayoutValue: "fixed", HasExplicitGrid: true, HasFloatingPosition: false,
+                    Alignment: not (DocxTextAlignment.Center or DocxTextAlignment.Right), IndentPoints: null or 0d,
+                    EffectivePreferredWidth: (DocxTableWidthKind.Dxa, > 0d and double width) } ||
+                nested.ColumnWidthsPoints.Any(track => track <= 0d) ||
+                Math.Abs(nested.ColumnWidthsPoints.Sum() - width) > .001d || !HasConsistentFixedTracks(nested))
+                return null;
+
+            double origin = ResolveLeadingTableGridX(nested, 0d, 0d, fixedScale, anchorAuthoredCellText: false);
+            return width * fixedScale + Math.Max(0d, origin);
         }
 
         bool IsRegularAutoFitWidthRow(DocxTableRow row, int columnCount) =>
@@ -2667,11 +2698,13 @@ internal sealed partial class DocxLayoutEngine
                         widths[column] = Math.Max(widths[column], preferred * fixedScale);
                 }
             }
-            if (widths.Any(width => width <= 0d) || widths.Sum() > tableAvailableWidth) return null;
+            if (widths.Any(width => width <= 0d)) return null;
+            bool compress = widths.Sum() > tableAvailableWidth;
+            double[]? floors = compress ? new double[columnCount] : null;
 
-            // A fitting automatic table uses the largest declared cell
-            // preference in each track. Grow a track only for content that
-            // cannot wrap inside that width, including its actual edge insets.
+            // Grow tracks for unbreakable content and the actual edge insets.
+            // When the preferences exceed the frame, shrink only the space
+            // above those same minima.
             for (int rowIndex = 0; rowIndex < table.Rows.Count; rowIndex++)
             {
                 var row = table.Rows[rowIndex];
@@ -2679,12 +2712,14 @@ internal sealed partial class DocxLayoutEngine
                 for (int column = 0; column < columnCount; column++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (MeasureDonorWidth(row.Cells[column], rowPage, textMeasurer) is not double minimum)
+                    if (MeasureDonorWidth(row.Cells[column], rowPage, textMeasurer, allowFixedNestedTables: compress) is not double minimum)
                         return null;
                     widths[column] = Math.Max(widths[column], minimum);
+                    if (floors is not null) floors[column] = Math.Max(floors[column], minimum);
                 }
             }
-            return widths.Sum() <= tableAvailableWidth ? widths : null;
+            double excess = widths.Sum() - tableAvailableWidth;
+            return excess <= 0d || floors is not null && TryTransferColumnSlack(widths, floors, excess) ? widths : null;
         }
 
         IReadOnlyList<double> GetEffectiveTableColumnWidths(double preferredTableWidth)

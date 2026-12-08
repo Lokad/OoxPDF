@@ -812,6 +812,84 @@ internal static class DocxTablesLayoutTests
         }
     }
 
+    public static void DocxAutomaticTableCompressionKeepsFixedNestedTableAndWholeWord()
+    {
+        const string wholeWord = "ABCDEFGHIJKLMN";
+        const double cellPadding = 3d;
+        const double rightIndent = 10d;
+        const double nestedWidth = 80d;
+        const double wordWidth = 70d; // FamilyWidthTextMeasurer advances each of the 14 letters by five points.
+        const double bodyWidth = 180d;
+        const double tolerance = .001d;
+        var noMargins = DocxTableCellMargins.Empty with { LeftPoints = 0d, RightPoints = 0d };
+        var margins = noMargins with { LeftPoints = cellPadding, RightPoints = cellPadding };
+        var child = new DocxTable("fixed", [35d, 45d],
+            [new DocxTableRow([Cell("LEFT", 35d, noMargins), Cell("RIGHT", 45d, noMargins)], null)])
+        {
+            PreferredWidthType = "dxa",
+            PreferredWidthValue = "1600",
+            PreferredWidthPoints = nestedWidth
+        };
+        var left = Cell("", 100d, margins) with
+        {
+            BodyElements = [new DocxTableElement(child)],
+            GridAnchorMargins = noMargins
+        };
+        var center = Cell(wholeWord, 90d, margins, DocxParagraphIndent.Empty with { RightPoints = rightIndent, RightValue = "200" });
+        var empty = Cell("", 50d, margins);
+        var table = new DocxTable("autofit", [62d, 98d, 60d], [new DocxTableRow([left, center, empty], null)])
+        {
+            PreferredWidthType = "auto",
+            PreferredWidthValue = "0"
+        };
+
+        var (page, row) = Layout(table, bodyWidth);
+        TestAssert.True(Math.Abs(row.Table.ResolvedTableWidth - bodyWidth) < tolerance, "The compressed tracks fill the body width.");
+        TestAssert.True(row.Cells[0].Width >= nestedWidth + 2 * cellPadding - tolerance, "The first track keeps the nested table and both cell insets.");
+        TestAssert.True(row.Cells[1].Width >= wordWidth + rightIndent + 2 * cellPadding - tolerance, "The second track keeps the whole word, indent and cell insets.");
+        TestAssert.True(row.Cells[2].Width >= 1d + 2 * cellPadding - tolerance, "The empty track keeps its insets and a positive content frame.");
+        TestAssert.True(Math.Abs(row.Cells[2].X + row.Cells[2].Width - (page.Width - page.MarginRight)) < tolerance,
+            "The right table edge meets the body margin.");
+
+        var nested = row.Cells[0].NestedRows.Single();
+        TestAssert.True(nested.Table.ResolvedColumnWidths.SequenceEqual(new[] { 35d, 45d }), "The explicit nested grid retains both tracks.");
+        TestAssert.True(nested.Table.TableX >= row.Cells[0].X + cellPadding - tolerance &&
+            nested.Table.TableX + nested.Table.ResolvedTableWidth <= row.Cells[0].X + row.Cells[0].Width - cellPadding + tolerance,
+            "The nested grid lies within the first cell's padded frame.");
+        for (int index = 0; index < nested.Cells.Count; index++)
+        {
+            var cell = nested.Cells[index];
+            var text = cell.TextLines.Single();
+            TestAssert.Equal(index == 0 ? "LEFT" : "RIGHT", text.Text.TrimEnd());
+            TestAssert.True(text.X >= cell.X - tolerance && text.X + text.Width <= cell.X + cell.Width + tolerance,
+                "Each nested label lies inside its authored track.");
+        }
+
+        var wordLine = row.Cells[1].TextLines.Single();
+        TestAssert.Equal(wholeWord, wordLine.Text.TrimEnd());
+        TestAssert.True(wordLine.X >= row.Cells[1].X + cellPadding - tolerance &&
+            wordLine.X + wordLine.Width + rightIndent <= row.Cells[1].X + row.Cells[1].Width - cellPadding + tolerance,
+            "The complete word and its right indent fit inside the second cell's padding.");
+        TestAssert.True(row.Cells[2].TextLines.All(line => string.IsNullOrWhiteSpace(line.Text)), "The third cell remains empty.");
+
+        var impossible = Layout(table, 170d).Row;
+        var fallback = Layout(table with { PreferredWidthType = null, PreferredWidthValue = null }, 170d).Row;
+        TestAssert.True(impossible.Table.ResolvedColumnWidths.SequenceEqual(fallback.Table.ResolvedColumnWidths),
+            "When the occupied floors exceed the body, the table retains the ordinary fallback grid.");
+
+        static DocxTableCell Cell(string text, double width, DocxTableCellMargins cellMargins, DocxParagraphIndent? indent = null) =>
+            new([DocxTests.CreateDocxLayoutParagraph(text, 10d, 12d, indent: indent)], null, null, null, null, [], cellMargins,
+                PreferredWidthPoints: width, PreferredWidthValue: (width * 20d).ToString(CultureInfo.InvariantCulture), PreferredWidthType: "dxa");
+
+        static (DocxLayoutPage Page, DocxTableRowLayout Row) Layout(DocxTable table, double bodyWidth)
+        {
+            var document = DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]) with { PageWidthPoints = bodyWidth + 20d };
+            var page = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, new DocxTests.FamilyWidthTextMeasurer(), default).Pages.Single();
+            return (page, page.Items.OfType<DocxTableRowLayout>().Single());
+        }
+    }
+
     public static void DocxAbsoluteAutoFitTableUsesSavedGridToKeepContentTogether()
     {
         const string token = "ABCDEFGHIJKL";
