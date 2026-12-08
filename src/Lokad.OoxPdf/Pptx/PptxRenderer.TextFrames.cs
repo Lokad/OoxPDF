@@ -11,11 +11,12 @@ namespace Lokad.OoxPdf.Pptx;
 
 internal sealed partial class PptxRenderer
 {
-    private static async ValueTask<TableWordArtSlots?> MeasureTableWordArtSlotsAsync(
+    private static async ValueTask<TableVerticalSlots?> MeasureTableVerticalSlotsAsync(
         PptxTextFrameModel frame, string value, double rowHeight, PptxRenderContext context)
     {
         PptxTextOrientation orientation = ParseTextOrientation(value);
-        if (orientation is not (PptxTextOrientation.WordArtVertical or PptxTextOrientation.WordArtVerticalRightToLeft) ||
+        bool mixed = orientation is PptxTextOrientation.EastAsianVertical or PptxTextOrientation.MongolianVertical;
+        if ((!mixed && orientation is not (PptxTextOrientation.WordArtVertical or PptxTextOrientation.WordArtVerticalRightToLeft)) ||
             frame is not { Orientation: PptxTextOrientation.Horizontal, TextRotationDegrees: 0d, ColumnCount: 1,
                 BodyProperties: { OrientationValue: null, VerticalAnchor: TextVerticalAnchor.Top,
                     AnchorCenter: not true, RightToLeftColumns: false } } ||
@@ -39,12 +40,15 @@ internal sealed partial class PptxRenderer
         var runs = flow.Paragraphs[0].Runs;
         int glyphCount = 0;
         bool followsText = false;
+        List<TableVerticalGlyph>? mixedGlyphs = mixed ? new() : null;
+        TableVerticalGlyph? previousGlyph = null;
         foreach (var run in runs)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
             if (run.Source.Kind == PptxTextRunKind.Break && followsText)
             {
                 followsText = false;
+                previousGlyph = null;
                 continue;
             }
 
@@ -57,6 +61,17 @@ internal sealed partial class PptxRenderer
                 double width = estimator.Measure(character.ToString(), style.FontSize, style.Typeface,
                     style.Bold, style.Italic, characterSpacing: 0d, kerningEnabled: false);
                 if (width <= 0d || width > advance) return null;
+
+                if (mixedGlyphs is not null)
+                {
+                    if (MeasureMixedVerticalGlyph(character, style, width, advance, height, baseline, estimator) is not { } glyph ||
+                        previousGlyph is { } previous && (previous.Sideways == glyph.Sideways ||
+                            previous.Advance + glyph.Advance <= height + PptxTextMetricRules.CoordinateTolerance))
+                        return null;
+                    mixedGlyphs.Add(glyph);
+                    previousGlyph = glyph;
+                    continue;
+                }
 
                 // Exact line spacing can be shorter than the painted font.
                 // Keep ordinary row sizing if the slot would clip its glyphs.
@@ -79,16 +94,47 @@ internal sealed partial class PptxRenderer
 
         // At one slot high, a break after a glyph starts the next column.
         // There is no unoccupied slot to skip.
-        return followsText && glyphCount > 0 ? new(orientation, value, advance, glyphCount) : null;
+        if (!followsText || glyphCount == 0 || mixedGlyphs is not null &&
+            (!mixedGlyphs.Any(glyph => glyph.Sideways) || !mixedGlyphs.Any(glyph => !glyph.Sideways)))
+            return null;
+        return new(orientation, value, advance, glyphCount, mixedGlyphs);
     }
 
-    private static PptxTextFrameLayout? TryBuildStackedWordArtLayout(
+    private static TableVerticalGlyph? MeasureMixedVerticalGlyph(char character, ResolvedRunTextStyle style, double width,
+        double slotWidth, double slotHeight, double sidewaysBaseline, TextAdvanceEstimator estimator)
+    {
+        if (estimator.ResolveGlyphFont(style.Typeface, style.Bold, style.Italic, character) is not { Font: { UnitsPerEm: > 0 } font } ||
+            !font.TryGetGlyphBounds(font.MapCodePoint(character), out var bounds)) return null;
+
+        double scale = style.FontSize / font.UnitsPerEm;
+        double left = bounds.XMin * scale, right = bounds.XMax * scale;
+        double bottom = bounds.YMin * scale, top = bounds.YMax * scale;
+        if (left >= right || bottom >= top) return null;
+
+        bool sideways = char.IsAsciiLetter(character);
+        double x = sideways ? slotWidth - sidewaysBaseline : (slotWidth - width) / 2d;
+        double baseline = sideways ? 0d : font.Os2.WindowsAscender * scale;
+        double inkLeft = x + (sideways ? bottom : left);
+        double inkRight = x + (sideways ? top : right);
+        double inkTop = sideways ? left : baseline - top;
+        double inkBottom = sideways ? right : baseline - bottom;
+        const double tolerance = PptxTextMetricRules.CoordinateTolerance;
+        if (inkLeft < -tolerance || inkRight > slotWidth + tolerance ||
+            inkTop < -tolerance || inkBottom > slotHeight + tolerance) return null;
+
+        // A sideways letter advances by its horizontal metrics. An upright
+        // digit uses at least one em along the vertical line.
+        double verticalAdvance = sideways ? width : Math.Max(style.FontSize, top - bottom);
+        return verticalAdvance > slotHeight + tolerance ? null : new(x, baseline, verticalAdvance, sideways);
+    }
+
+    private static PptxTextFrameLayout? TryBuildStackedVerticalLayout(
         PptxTextFlowFrame flowFrame, PptxDocument document, TextAdvanceEstimator advanceEstimator, bool allowWrapping)
     {
         PptxTextFrameModel frame = flowFrame.Model;
-        TableWordArtSlots? slots = frame.WordArtSlots;
-        if (frame.Orientation is not (PptxTextOrientation.WordArtVertical or PptxTextOrientation.WordArtVerticalRightToLeft) ||
-            slots is null && !UsesOrdinaryTopAnchoredSlideTextFrame(frame, allowTranslationGroup: true) ||
+        TableVerticalSlots? slots = frame.VerticalSlots;
+        if (slots is null && (frame.Orientation is not (PptxTextOrientation.WordArtVertical or PptxTextOrientation.WordArtVerticalRightToLeft) ||
+                !UsesOrdinaryTopAnchoredSlideTextFrame(frame, allowTranslationGroup: true)) ||
             flowFrame.Paragraphs.Count == 0 ||
             flowFrame.Paragraphs[0].Runs.Count == 0)
         {
@@ -203,13 +249,14 @@ internal sealed partial class PptxRenderer
             }
         }
 
-        bool stacksRight = frame.Orientation == PptxTextOrientation.WordArtVertical;
+        bool stacksRight = frame.Orientation is PptxTextOrientation.WordArtVertical or PptxTextOrientation.MongolianVertical;
         double firstStackLeft = stacksRight ? left : left + width - columnWidth;
         double stackLeft = firstStackLeft;
         double firstLineTop = document.SlideHeightPoints - top;
         double lineTop = firstLineTop;
         int column = 0;
         int columnGlyphCount = 0;
+        int mixedGlyphIndex = 0;
         var paragraphLayouts = new List<PptxTextParagraphLayout>(flowFrame.Paragraphs.Count);
         foreach (var paragraph in flowFrame.Paragraphs)
         {
@@ -240,9 +287,20 @@ internal sealed partial class PptxRenderer
                     if (glyphWidth <= 0d || glyphWidth > runAdvance)
                         return null;
 
-                    glyphRun = glyphRun with { X = stackLeft + (columnWidth - glyphWidth) / 2d, Width = glyphWidth };
+                    if (slots?.MixedGlyphs is { } mixedGlyphs)
+                    {
+                        TableVerticalGlyph glyph = mixedGlyphs[mixedGlyphIndex++];
+                        double x = stackLeft + glyph.X, y = lineTop - glyph.Baseline;
+                        glyphRun = glyphRun with { X = x, Y = y, Width = glyphWidth, RotationDegrees = glyph.Sideways ? 90d : 0d,
+                            RotationCenterX = x, RotationCenterY = y };
+                    }
+                    else
+                    {
+                        glyphRun = glyphRun with { X = stackLeft + (columnWidth - glyphWidth) / 2d, Width = glyphWidth };
+                    }
                     double endX = glyphRun.X + glyphWidth;
-                    var box = new PptxTextLineBoxLayout(lineTop, glyphRun.Y, runAdvance, runBaseline.Value, style.FontSize, spacing, runBaseline);
+                    double offset = slots?.MixedGlyphs is null ? runBaseline.Value : lineTop - glyphRun.Y;
+                    var box = new PptxTextLineBoxLayout(lineTop, glyphRun.Y, runAdvance, offset, style.FontSize, spacing, runBaseline);
                     var span = new PptxTextSpanLayout(run.Source, glyphRun, endX,
                         [new PptxTextAtomLayout(PptxTextAtomKind.Word, glyphRun.Text, glyphRun.X, glyphWidth, Draw: true)],
                         glyphSpan with { LayoutWidth = glyphWidth });
@@ -273,7 +331,7 @@ internal sealed partial class PptxRenderer
 
     private static async ValueTask<PptxTextFrameLayout> BuildTextFrameLayoutAsync(PptxTextFlowFrame flowFrame, PptxDocument document, TextAdvanceEstimator advanceEstimator, bool allowWrapping)
     {
-        if (TryBuildStackedWordArtLayout(flowFrame, document, advanceEstimator, allowWrapping) is { } stacked)
+        if (TryBuildStackedVerticalLayout(flowFrame, document, advanceEstimator, allowWrapping) is { } stacked)
             return stacked;
 
         PptxTextFrameLayout layout = (await BuildTextFrameLayoutAsync(flowFrame, document, advanceEstimator, allowWrapping, PptxTextColumnBreakMode.StrictFit, 0, 0).ConfigureAwait(false));

@@ -610,9 +610,9 @@ internal sealed partial class PptxRenderer
             orientation,
             ShapeFontPaint: null,
             paragraphs);
-        if (measurement?.WordArtSlots is not { } slots) return model;
+        if (measurement?.VerticalSlots is not { } slots) return model;
 
-        // The layout keeps the physical cell frame for upright glyphs.
+        // The slot layout keeps the physical cell frame for every glyph.
         return model with
         {
             Orientation = slots.Orientation,
@@ -622,7 +622,7 @@ internal sealed partial class PptxRenderer
                 OrientationValue = slots.Value,
                 OrientationSource = PptxTextBodyPropertySource.TableCellProperties
             },
-            WordArtSlots = slots
+            VerticalSlots = slots
         };
     }
 

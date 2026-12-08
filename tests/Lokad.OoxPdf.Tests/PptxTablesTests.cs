@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -569,6 +570,52 @@ internal static class PptxTablesTests
         var (taller, _) = Render("wordArtVert", rowHeight: 48);
         var (ordinary, _) = Render(null, rowHeight: 48);
         TestAssert.Equal(ordinary.Content, taller.Content);
+
+        foreach (var (orientation, sign) in new[] { ("eaVert", -1), ("mongolianVert", 1) })
+        {
+            var (page, frame) = Render(orientation, rowHeight: 24);
+            TestAssert.Equal(24d, frame.FrameHeight);
+            TestAssert.Equal("TableCellProperties", frame.OrientationSource);
+            var cell = new PdfRectangle(72d, page.Height - 96d, 120d, 24d);
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, "v1v2", requiredClip: cell);
+            TestAssert.Equal(4, glyphs.Count);
+            for (int i = 0; i < glyphs.Count; i++)
+            {
+                double laneLeft = sign > 0 ? cell.X + i * 24d : cell.X + cell.Width - (i + 1) * 24d;
+                var ink = glyphs[i].Ink;
+                TestAssert.True(ink.X >= laneLeft - .01d && ink.X + ink.Width <= laneLeft + 24d + .01d,
+                    $"Glyph {i} paints inside its own physical lane in {orientation}.");
+            }
+            TestAssert.True(Math.Abs(glyphs[2].Origin.X - glyphs[0].Origin.X - sign * 48d) < .001d,
+                "Both lines begin two slot advances apart in the selected writing direction.");
+
+            var axes = new List<(char Glyph, Matrix3x2 Matrix)>();
+            foreach (var paint in DocxNoteClippingTests.ReadPhysicalPaintFrames(page))
+            foreach (var _ in DocxCommentsTests.ReadEmbeddedGlyphTextShows(
+                new PdfPage(page.Width, page.Height, paint.Block, page.Fonts),
+                usePageCoordinates: false, includeTextTransforms: true, honorActualText: false,
+                glyphPaint: glyph =>
+                {
+                    axes.Add(((char)glyph.Unicode, glyph.Matrix * paint.Transform));
+                    return 0d; // Only the axes are inspected here, independently of glyph advances.
+                }))
+            {
+            }
+            TestAssert.Equal("v1v2", new string(axes.Select(item => item.Glyph).ToArray()));
+            foreach (var (glyph, matrix) in axes)
+            {
+                bool letter = glyph == 'v';
+                TestAssert.True(Math.Abs(matrix.M11 - (letter ? 0d : 1d)) < .001d &&
+                    Math.Abs(matrix.M12 - (letter ? -1d : 0d)) < .001d &&
+                    Math.Abs(matrix.M21 - (letter ? 1d : 0d)) < .001d &&
+                    Math.Abs(matrix.M22 - (letter ? 0d : 1d)) < .001d,
+                    "Letters turn clockwise while digits keep their upright paint axes.");
+            }
+
+            var (tallerMixed, tallerFrame) = Render(orientation, rowHeight: 48);
+            TestAssert.Equal(48d, tallerFrame.FrameHeight);
+            TestAssert.Equal(ordinary.Content, tallerMixed.Content);
+        }
 
         var (activeWarp, activeFrame) = Render("wordArtVert", rowHeight: 24, warpPreset: "textArchUp");
         var (ordinaryAt24, ordinaryAt24Frame) = Render(null, rowHeight: 24);

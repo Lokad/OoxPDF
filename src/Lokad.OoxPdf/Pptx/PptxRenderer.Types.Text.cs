@@ -243,7 +243,7 @@ internal sealed partial class PptxRenderer
         (RgbColor Color, double Alpha)? ShapeFontPaint,
         IReadOnlyList<PptxTextParagraphModel> Paragraphs)
     {
-        public TableWordArtSlots? WordArtSlots { get; init; }
+        public TableVerticalSlots? VerticalSlots { get; init; }
         public double? TypographyRotationOverride { get; init; }
         public bool GroupPreservesTextAxes { get; init; }
         public double TypographyRotationDegrees => TypographyRotationOverride ?? TextRotationDegrees;
