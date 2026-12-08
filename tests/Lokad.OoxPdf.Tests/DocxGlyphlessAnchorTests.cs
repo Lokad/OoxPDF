@@ -2472,22 +2472,32 @@ internal static class DocxGlyphlessAnchorTests
                 TestAssert.Equal(unpainted.Content, fallback.Content);
             }
 
-            foreach (string opacity in new[]
+            foreach (string transforms in new[]
             {
                 """<a:alpha val="100000"/>""",
                 """<a:alpha val="50000"/><a:alphaMod val="200000"/>""",
+                """<a:shade val="100000"/>""",
+                """<a:tint val="100000"/>""",
             })
             {
-                var opaque = Render(prefixHeight: 696, rectangleHeight: 30, opacity: opacity);
+                var opaque = Render(prefixHeight: 696, rectangleHeight: 30, fillTransforms: transforms);
                 AssertRectangle(opaque, expectedPage: 2, expectedTop: 756);
                 TestAssert.True(moved.Select(page => page.Content).SequenceEqual(opaque.Select(page => page.Content)),
-                    "Effective full opacity must preserve the rectangle and the text on both pages.");
+                    "An unchanged opaque fill must preserve the rectangle and the text on both pages.");
             }
 
-            var partial = Render(prefixHeight: 696, rectangleHeight: 30, opacity: """<a:alpha val="50000"/>""");
-            TestAssert.Equal(ordinary.Single().Content, partial.Single().Content);
-            var malformed = Render(prefixHeight: 696, rectangleHeight: 30, opacity: """<a:alpha val="invalid"/>""");
-            TestAssert.Equal(ordinary.Single().Content, malformed.Single().Content);
+            foreach (string transforms in new[]
+            {
+                """<a:alpha val="50000"/>""",
+                """<a:alpha val="invalid"/>""",
+                """<a:shade val="50000"/>""",
+                """<a:tint val="50000"/>""",
+                """<a:shade val="invalid"/>""",
+            })
+            {
+                var fallback = Render(prefixHeight: 696, rectangleHeight: 30, fillTransforms: transforms);
+                TestAssert.Equal(ordinary.Single().Content, fallback.Single().Content);
+            }
 
             var oversized = Render(prefixHeight: 696, rectangleHeight: 714);
             TestAssert.Equal(ordinary.Single().Content, oversized.Single().Content);
@@ -2498,7 +2508,7 @@ internal static class DocxGlyphlessAnchorTests
                 field.Single().Content);
 
             PdfPage[] Render(int prefixHeight, int? rectangleHeight, bool hiddenDrawing = false, bool fieldOwned = false,
-                string? transformAttributes = null, string? opacity = null, (string Start, string End)? drawingRunWrapper = null,
+                string? transformAttributes = null, string? fillTransforms = null, (string Start, string End)? drawingRunWrapper = null,
                 string ownerBidi = "")
             {
                 string anchor = rectangleHeight is int height ? OwnerRectangle(height, hiddenDrawing) : string.Empty;
@@ -2509,9 +2519,9 @@ internal static class DocxGlyphlessAnchorTests
                         """;
                     anchor = anchor.Replace("<wps:spPr>", "<wps:spPr>" + transform, StringComparison.Ordinal);
                 }
-                if (opacity is not null)
+                if (fillTransforms is not null)
                     anchor = anchor.Replace("""<a:srgbClr val="12BFD8"/>""",
-                        $"""<a:srgbClr val="12BFD8">{opacity}</a:srgbClr>""", StringComparison.Ordinal);
+                        $"""<a:srgbClr val="12BFD8">{fillTransforms}</a:srgbClr>""", StringComparison.Ordinal);
                 if (drawingRunWrapper is { } wrapper)
                     anchor = wrapper.Start + anchor + wrapper.End;
                 if (fieldOwned)

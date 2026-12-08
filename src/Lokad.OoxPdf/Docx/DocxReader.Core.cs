@@ -1077,7 +1077,7 @@ internal sealed partial class DocxReader
             OoxXml.ReadDrawingShapePreset(shape) != "rect" ||
             shape.Element(a + "solidFill")?.Elements().ToArray() is not [var color] ||
             color.Name.Namespace != a || color.Name.LocalName is not ("srgbClr" or "schemeClr") ||
-            color.Elements().Any(transform => !IsValidOpacityTransform(transform)) ||
+            color.Elements().Any(transform => !IsSupportedFillTransform(transform)) ||
             ReadDrawingBackingColor(color, themeColors) is not { Alpha: 1d, Color: var opaqueFill } ||
             !HasNoLine(shape.Element(a + "ln")) ||
             shape.Elements().Any(element => element.Name != a + "xfrm" && element.Name != a + "prstGeom" &&
@@ -1099,7 +1099,7 @@ internal sealed partial class DocxReader
             element.Attributes().All(attribute => attribute.IsNamespaceDeclaration) &&
             !element.ElementsAfterSelf(a + "effectLst").Any();
 
-        bool IsValidOpacityTransform(XElement transform) =>
+        bool IsSupportedFillTransform(XElement transform) =>
             transform.Name.Namespace == a && !transform.HasElements && string.IsNullOrWhiteSpace(transform.Value) &&
             transform.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == "val") &&
             OoxXml.TryParsePercentage((string?)transform.Attribute("val"), out double value) &&
@@ -1108,6 +1108,7 @@ internal sealed partial class DocxReader
                 "alpha" => value is >= 0d and <= 1d,
                 "alphaMod" => value >= 0d,
                 "alphaOff" => value is >= -1d and <= 1d,
+                "shade" or "tint" => value == 1d,
                 _ => false
             });
     }
