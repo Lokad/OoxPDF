@@ -2667,8 +2667,23 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != unsupported),
                 "A proofing range preserves the opening rectangle's foreground paint.");
 
+            string joined = anchor.Replace("</w:r>", "<w:t>Owner label</w:t></w:r>", StringComparison.Ordinal);
+            TestAssert.Equal(content, Render(proofStart + joined + proofEnd, ownerText: "").Single().Content);
+            TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != unsupported),
+                "Joining equal-format drawing and text runs preserves their paint.");
+
             const string precedingText = "<w:r><w:t>Opening text</w:t></w:r>";
             TestAssert.Equal(Render(precedingText).Single().Content, Render(precedingText + anchor).Single().Content);
+            TestAssert.Equal(1, diagnostics.Count(diagnostic => diagnostic.Id == unsupported));
+            diagnostics.Clear();
+
+            string textBeforeDrawing = anchor.Replace("<w:r>", "<w:r><w:t>Opening text</w:t>", StringComparison.Ordinal);
+            TestAssert.Equal(Render(precedingText).Single().Content, Render(textBeforeDrawing).Single().Content);
+            TestAssert.Equal(1, diagnostics.Count(diagnostic => diagnostic.Id == unsupported));
+            diagnostics.Clear();
+
+            string trailingBreak = anchor.Replace("</w:r>", "<w:br/></w:r>", StringComparison.Ordinal);
+            TestAssert.Equal(Render("<w:r><w:br/></w:r>").Single().Content, Render(trailingBreak).Single().Content);
             TestAssert.Equal(1, diagnostics.Count(diagnostic => diagnostic.Id == unsupported));
             diagnostics.Clear();
 
@@ -2676,10 +2691,10 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(ordinary.Single().Content, outside.Single().Content);
             TestAssert.Equal(1, diagnostics.Count(diagnostic => diagnostic.Id == unsupported));
 
-            PdfPage[] Render(string drawing)
+            PdfPage[] Render(string drawing, string ownerText = "<w:r><w:t>Owner label</w:t></w:r>")
             {
                 string spacing = RectangleOwnerSpacing(12);
-                string owner = $"<w:p><w:pPr>{spacing}</w:pPr>{drawing}<w:r><w:t>Owner label</w:t></w:r></w:p>";
+                string owner = $"<w:p><w:pPr>{spacing}</w:pPr>{drawing}{ownerText}</w:p>";
                 return RenderFrameBody(Paragraph("Earlier line", spacing) + owner + Paragraph("Following label", spacing),
                     15840, resolver, mode, geometry, diagnosticSink: diagnostics.Add);
             }
@@ -5615,13 +5630,15 @@ internal static class DocxGlyphlessAnchorTests
             const string permissionEnd = """<w:permEnd w:id="901"/>""";
             TestAssert.Equal(wrapped.Single().Content,
                 Render(48, beforeRectangle: permissionStart, afterRectangle: permissionEnd).Single().Content);
+            TestAssert.Equal(wrapped.Single().Content,
+                Render(48, beforeRectangle: permissionStart, afterRectangle: permissionEnd, joinOwnerText: true).Single().Content);
             const string commentStart = """<w:commentRangeStart w:id="901"/>""";
             const string commentEnd = """<w:commentRangeEnd w:id="901"/>""";
             TestAssert.Equal(Render(beforeRectangle: commentStart, afterRectangle: commentEnd).Single().Content,
                 Render(48, beforeRectangle: commentStart, afterRectangle: commentEnd).Single().Content);
 
             PdfPage[] Render(int? height = null, int grid = 10800, int squareWidth = 48,
-                string beforeRectangle = "", string afterRectangle = "")
+                string beforeRectangle = "", string afterRectangle = "", bool joinOwnerText = false)
             {
                 string spacing = RectangleOwnerSpacing(12);
                 string rectangle = height is not int extent ? string.Empty :
@@ -5631,13 +5648,20 @@ internal static class DocxGlyphlessAnchorTests
                             """<wp:positionH relativeFrom="margin"><wp:align>right</wp:align>""", StringComparison.Ordinal)
                         .Replace("""<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset>""",
                             """<wp:positionV relativeFrom="margin"><wp:align>bottom</wp:align>""", StringComparison.Ordinal);
+                const string label = "<w:t>Square owner</w:t>";
+                string ownerText = $"<w:r>{label}</w:r>";
+                if (joinOwnerText)
+                {
+                    rectangle = rectangle.Replace("</w:r>", $"{label}</w:r>", StringComparison.Ordinal);
+                    ownerText = "";
+                }
                 string body = $"""
                     <w:tbl><w:tblPr><w:tblW w:w="{grid}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
                       <w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
                       </w:tblPr><w:tblGrid><w:gridCol w:w="{grid}"/></w:tblGrid>
                       <w:tr><w:tc><w:tcPr><w:tcW w:w="{grid}" w:type="dxa"/></w:tcPr>
                         {Paragraph("First cell line", spacing)}
-                        <w:p><w:pPr>{spacing}</w:pPr>{beforeRectangle}{rectangle}{afterRectangle}<w:r><w:t>Square owner</w:t></w:r></w:p>
+                        <w:p><w:pPr>{spacing}</w:pPr>{beforeRectangle}{rectangle}{afterRectangle}{ownerText}</w:p>
                         {Paragraph("Third cell line", spacing)}
                       </w:tc></w:tr></w:tbl>
                     {Paragraph("After table", spacing)}

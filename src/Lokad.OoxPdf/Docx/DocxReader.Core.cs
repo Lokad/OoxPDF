@@ -860,7 +860,7 @@ internal sealed partial class DocxReader
             WrapRectangleFrame.BodyParagraphOwnerPair => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
                 square && ownerOffset == 0,
             WrapRectangleFrame.BodyForeground => IsOffset(horizontal, "margin") && IsOffset(vertical, "paragraph") &&
-                IsOpeningOwnerAnchor() && IsDrawingOnlyRun() && HasZeroEffectExtent(),
+                IsOpeningOwnerAnchor() && IsDrawingRun(allowTrailingText: true) && HasZeroEffectExtent(),
             WrapRectangleFrame.HiddenBodyParagraph => (IsOffset(horizontal, "margin") || IsOffset(horizontal, "column")) &&
                 IsOffset(vertical, "paragraph") &&
                 OoxUnits.ReadCoordinateEmus((string?)vertical?.Element(wp + "posOffset")) == 0 &&
@@ -880,7 +880,7 @@ internal sealed partial class DocxReader
                     run.Elements().Where(child => child.Name != w + "rPr").Take(2).ToArray() is [var payload] &&
                     ReferenceEquals(payload, drawing) ||
                  IsMarginAlignment(horizontal, "right") && IsMarginAlignment(vertical, "bottom") &&
-                    IsOpeningOwnerAnchor() && IsDrawingOnlyRun()),
+                    IsOpeningOwnerAnchor() && IsDrawingRun(allowTrailingText: true)),
             WrapRectangleFrame.CellBackground => anchor.Element(wp + "wrapNone") is not null &&
                 IsOffset(horizontal, "page") && IsOffset(vertical, "paragraph") &&
                 OoxBoolean.IsTrue((string?)anchor.Attribute("layoutInCell")) && IsDirectBodyCell() &&
@@ -914,12 +914,27 @@ internal sealed partial class DocxReader
             mark.Name == w + "rPr" && mark.Elements().Take(2).ToArray() is [var vanish] && vanish.Name == w + "vanish" && ReadOnOff(vanish) == true &&
             owner.Elements().Where(child => child.Name != w + "pPr").Take(2).ToArray() is [var onlyRun] &&
             ReferenceEquals(onlyRun, run) &&
-            IsDrawingOnlyRun() && HasZeroEffectExtent();
+            IsDrawingRun() && HasZeroEffectExtent();
 
-        bool IsDrawingOnlyRun() =>
-            run.Elements().Where(child => child.Name != w + "rPr").Take(2).ToArray() is [var payload] &&
-            ReferenceEquals(payload, drawing) && drawing.Elements().Take(2).ToArray() is [var onlyAnchor] &&
-            ReferenceEquals(onlyAnchor, anchor);
+        bool IsDrawingRun(bool allowTrailingText = false)
+        {
+            if (drawing.Elements().Take(2).ToArray() is not [var onlyAnchor] || onlyAnchor != anchor)
+                return false;
+
+            bool foundDrawing = false;
+            foreach (XElement payload in run.Elements())
+            {
+                token.ThrowIfCancellationRequested();
+                if (payload.Name == w + "rPr") continue;
+                if (!foundDrawing)
+                {
+                    if (payload != drawing) return false;
+                    foundDrawing = true;
+                }
+                else if (!allowTrailingText || payload.Name != w + "t" || payload.HasElements) return false;
+            }
+            return foundDrawing;
+        }
 
         bool HasZeroEffectExtent() =>
             anchor.Element(wp + "effectExtent") is not { } effect || ReadEffectExtent(effect) == (0d, 0d, 0d, 0d);
