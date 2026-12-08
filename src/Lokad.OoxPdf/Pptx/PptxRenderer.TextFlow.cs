@@ -153,7 +153,7 @@ internal sealed partial class PptxRenderer
     {
         if (frame.Orientation is not (PptxTextOrientation.Vertical or PptxTextOrientation.Vertical270 or
                 PptxTextOrientation.EastAsianVertical or PptxTextOrientation.MongolianVertical) ||
-            !UsesOrdinaryTopAnchoredSlideTextFrame(frame, allowExplicitNoWarp: true) ||
+            !UsesOrdinaryTopAnchoredSlideTextFrame(frame) ||
             paragraphs is not [var paragraph] ||
             !UsesOrdinaryUnindentedParagraph(paragraph.Model) ||
             paragraph.Runs.Count == 0)
@@ -830,8 +830,7 @@ internal sealed partial class PptxRenderer
         (HasAbsentAutofit(frame.BodyProperties) || HasNoAutoFit(frame.BodyProperties)) &&
         (string?)frame.Shape.Element(PresentationNamespace + "spPr")?.Element(DrawingNamespace + "prstGeom")?.Attribute("prst") == "rect";
 
-    private static bool UsesOrdinaryTopAnchoredSlideTextFrame(PptxTextFrameModel frame,
-        bool allowTranslationGroup = false, bool allowExplicitNoWarp = false) =>
+    private static bool UsesOrdinaryTopAnchoredSlideTextFrame(PptxTextFrameModel frame, bool allowTranslationGroup = false) =>
         UsesOrdinaryRectangularTextFrame(frame) &&
         frame.InheritedPlaceholderCount == 0 &&
         frame.Shape.Name == PresentationNamespace + "sp" &&
@@ -840,7 +839,7 @@ internal sealed partial class PptxRenderer
             PptxSceneBuilder.IsInSlideShapeTree(frame.Shape, allowTranslationGroups: true, requireAuthoredGroupExtents: true)) &&
         frame.Shape.Document?.Root?.Name == PresentationNamespace + "sld" &&
         (frame.TextBody.Element(DrawingNamespace + "bodyPr")?.Element(DrawingNamespace + "prstTxWarp") is not { } warp ||
-            allowExplicitNoWarp && OoxXml.TrimXmlToken((string?)warp.Attribute("prst")) == "textNoShape") &&
+            OoxXml.TrimXmlToken((string?)warp.Attribute("prst")) == "textNoShape") &&
         frame.BodyProperties is
         {
             VerticalAnchor: TextVerticalAnchor.Top, AnchorCenter: not true, RightToLeftColumns: false,

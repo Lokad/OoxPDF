@@ -625,7 +625,7 @@ internal static class PptxTypographyTests
               <a:ln><a:noFill/></a:ln>
             </p:spPr></p:sp>
             """;
-        string runs = VerticalProbeRun("Wx", size: 1200) + VerticalProbeRun("yz", size: 2800);
+        string runs = VerticalProbeRun("Wx", size: 1200) + VerticalProbeRun("yz", link: true, size: 2800);
         PdfPage direct = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
             composeShapes: shape => shape + panel);
         var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(direct, label);
@@ -641,12 +641,22 @@ internal static class PptxTypographyTests
         TestAssert.Equal(direct.Content, translated.Content);
 
         PdfPage nested = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
-            composeShapes: shape =>
-            {
-                string inner = WrapTypographyShapeInGroup(shape, left, top, shapeWidth, shapeHeight, 5 * 12_700, 8 * 12_700);
-                return WrapTypographyShapeInGroup(inner, left, top, shapeWidth, shapeHeight, -5 * 12_700, -8 * 12_700) + panel;
-            });
+            composeShapes: WrapNested);
         TestAssert.Equal(direct.Content, nested.Content);
+
+        PdfPage explicitNoWarp = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
+            composeShapes: WrapNested, warpPreset: "textNoShape");
+        TestAssert.Equal(nested.Content, explicitNoWarp.Content);
+        TestAssert.Equal(2, explicitNoWarp.Annotations.Count);
+        TestAssert.True(direct.Annotations.SequenceEqual(nested.Annotations) &&
+            nested.Annotations.SequenceEqual(explicitNoWarp.Annotations) &&
+            explicitNoWarp.Annotations.All(annotation => annotation.Uri == VerticalProbeUri),
+            "The linked source glyphs keep their two hit boxes through explicit no-warp and group translation.");
+        PortableRenderingTests.ReadPaintedSourceLabel(explicitNoWarp, label);
+
+        PdfPage activeWarp = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
+            composeShapes: WrapNested, warpPreset: "textArchUp");
+        TestAssert.Contains("0 -1 1 0", activeWarp.Content);
 
         PdfPage scaled = RenderVerticalTextProbe("wordArtVert", shapeWidth, shapeHeight, noWrap, runs,
             composeShapes: shape => Wrap(shape, 0, 0, shapeWidth * 2));
@@ -665,6 +675,12 @@ internal static class PptxTypographyTests
             composeShapes: shape => Wrap(shape, 0, 0, shapeWidth).Replace(
                 $"""<a:chExt cx="{shapeWidth}" cy="{shapeHeight}"/>""", "", StringComparison.Ordinal));
         TestAssert.Contains("0 -1 1 0", defaultChildSize.Content);
+
+        static string WrapNested(string shape)
+        {
+            string inner = WrapTypographyShapeInGroup(shape, left, top, shapeWidth, shapeHeight, 5 * 12_700, 8 * 12_700);
+            return WrapTypographyShapeInGroup(inner, left, top, shapeWidth, shapeHeight, -5 * 12_700, -8 * 12_700) + panel;
+        }
 
         static string Wrap(string shape, int dx, int dy, int groupWidth)
         {
