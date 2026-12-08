@@ -7131,6 +7131,7 @@
   ],
   "docx-natural-table-width": [
     "=DocxAutomaticTableFullWidthRowsPreserveOrdinaryTracks",
+    "=DocxAutomaticTableOverlappingSpanWidthsShareTrackBoundaries",
     "=DocxAutomaticTableWithOnlyFullWidthRowsUsesOccupiedWidth",
     "=DocxAutomaticTableWidthCombinesCellPreferencesAndIntrinsicMinima",
     "=DocxAutomaticTableCompressionKeepsFixedNestedTableAndWholeWord",

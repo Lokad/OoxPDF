@@ -2690,14 +2690,6 @@ internal sealed partial class DocxLayoutEngine
             row.GridBefore == 0 && !row.HasHorizontalMerge && row.Cells.Count == columnCount &&
             table.ResolveCellSpacing(row) is not > 0d;
 
-        DocxTableCell? GetFullWidthAutoFitSpan(DocxTableRow row, int columnCount) =>
-            columnCount > 1 && !table.VisualRightToLeft &&
-            row is { GridBefore: 0, HasHorizontalMerge: false, Cells: [var cell] } &&
-            table.ResolveCellSpacing(row) is not > 0d &&
-            cell is { HasVerticalMerge: false, NoWrapAffectsLayout: false,
-                PreferredWidthKind: DocxTableWidthKind.Dxa or DocxTableWidthKind.Auto } && cell.GridSpan == columnCount
-                ? cell : null;
-
         bool UsesSavedOverwideAutoFitGrid(int columnCount, double preferredTableWidth)
         {
             if (physicalPageWidth is not { } paperWidth || preferredTableWidth <= paperWidth ||
@@ -2729,34 +2721,59 @@ internal sealed partial class DocxLayoutEngine
                 return null;
 
             var widths = new double[columnCount];
-            double fullSpanPreference = 0d;
-            bool hasOrdinaryRows = false;
+            Dictionary<int, (double Preferred, double Minimum)>?[]? spansByEnd = null;
+            bool hasIndependentCells = false;
+            bool hasPartialSpans = false;
+            int skippedColumns = 0;
             foreach (var row in table.Rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (GetFullWidthAutoFitSpan(row, columnCount) is { } span)
-                {
-                    if (span.PreferredWidthKind == DocxTableWidthKind.Dxa && span.PreferredWidthPoints is > 0d and double preferred)
-                        fullSpanPreference = Math.Max(fullSpanPreference, preferred * fixedScale);
-                    continue;
-                }
-                if (!IsRegularAutoFitWidthRow(row, columnCount)) return null;
-                hasOrdinaryRows = true;
+                int start = row.GridBefore;
+                if (start < 0 || start >= columnCount || row.HasHorizontalMerge ||
+                    table.ResolveCellSpacing(row) is > 0d || table.VisualRightToLeft && start != 0) return null;
+                skippedColumns = Math.Max(skippedColumns, start);
 
-                for (int column = 0; column < columnCount; column++)
+                foreach (var cell in row.Cells)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var cell = row.Cells[column];
-                    if (cell is not { GridSpan: 1, HasVerticalMerge: false, NoWrapAffectsLayout: false,
-                            PreferredWidthKind: DocxTableWidthKind.Dxa or DocxTableWidthKind.Auto }) return null;
-                    if (cell.PreferredWidthKind == DocxTableWidthKind.Dxa && cell.PreferredWidthPoints is > 0d and double preferred)
-                        widths[column] = Math.Max(widths[column], preferred * fixedScale);
+                    if (cell is not { GridSpan: > 0, HasVerticalMerge: false, NoWrapAffectsLayout: false,
+                            PreferredWidthKind: DocxTableWidthKind.Dxa or DocxTableWidthKind.Auto } ||
+                        cell.GridSpan > columnCount - start) return null;
+
+                    int end = start + cell.GridSpan;
+                    double preferred = cell.PreferredWidthKind == DocxTableWidthKind.Dxa && cell.PreferredWidthPoints is > 0d and double points
+                        ? points * fixedScale : 0d;
+                    if (cell.GridSpan == 1)
+                    {
+                        hasIndependentCells = true;
+                        widths[start] = Math.Max(widths[start], preferred);
+                    }
+                    else
+                    {
+                        if (table.VisualRightToLeft) return null;
+                        hasPartialSpans |= cell.GridSpan < columnCount;
+                        spansByEnd ??= new Dictionary<int, (double Preferred, double Minimum)>?[columnCount + 1];
+                        var spans = spansByEnd[end] ??= new Dictionary<int, (double Preferred, double Minimum)>();
+                        spans[start] = (Math.Max(preferred, spans.GetValueOrDefault(start).Preferred), 0d);
+                    }
+                    start = end;
                 }
+                if (start != columnCount) return null;
             }
-            if (fullSpanPreference > tableAvailableWidth || hasOrdinaryRows && widths.Any(width => width <= 0d)) return null;
+
+            double fullSpanPreference = spansByEnd?[columnCount]?.GetValueOrDefault(0).Preferred ?? 0d;
+            if (fullSpanPreference > tableAvailableWidth ||
+                !hasPartialSpans && (skippedColumns != 0 || hasIndependentCells && widths.Any(width => width <= 0d)))
+                return null;
+
+            // A skipped leading track can have a saved width without a cell
+            // of its own to supply a preferred width.
+            for (int column = 0; column < skippedColumns; column++)
+                if (widths[column] <= 0d) widths[column] = gridPoints[column];
+
             bool compress = widths.Sum() > tableAvailableWidth;
+            if (compress && hasPartialSpans) return null;
             double[]? floors = compress ? new double[columnCount] : null;
-            double fullSpanMinimum = 0d;
 
             // Grow tracks for unbreakable content and the actual edge insets.
             // When the preferences exceed the frame, shrink only the space
@@ -2765,23 +2782,60 @@ internal sealed partial class DocxLayoutEngine
             {
                 var row = table.Rows[rowIndex];
                 var rowPage = ResolveTableHeaderPageNumber(rowIndex, pageNumber, headerSourcePages);
-                if (GetFullWidthAutoFitSpan(row, columnCount) is { } span)
-                {
-                    if (MeasureDonorWidth(span, rowPage, textMeasurer, allowFixedNestedTables: compress) is not double width)
-                        return null;
-                    fullSpanMinimum = Math.Max(fullSpanMinimum, width);
-                    continue;
-                }
-                for (int column = 0; column < columnCount; column++)
+                int start = row.GridBefore;
+                foreach (var cell in row.Cells)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (MeasureDonorWidth(row.Cells[column], rowPage, textMeasurer, allowFixedNestedTables: compress) is not double minimum)
+                    if (MeasureDonorWidth(cell, rowPage, textMeasurer, allowFixedNestedTables: compress) is not double minimum)
                         return null;
-                    widths[column] = Math.Max(widths[column], minimum);
-                    if (floors is not null) floors[column] = Math.Max(floors[column], minimum);
+                    int end = start + cell.GridSpan;
+                    if (cell.GridSpan == 1)
+                    {
+                        widths[start] = Math.Max(widths[start], minimum);
+                        if (floors is not null) floors[start] = Math.Max(floors[start], minimum);
+                    }
+                    else
+                    {
+                        var spans = spansByEnd![end]!;
+                        var interval = spans[start];
+                        spans[start] = (interval.Preferred, Math.Max(interval.Minimum, minimum));
+                    }
+                    start = end;
                 }
             }
-            if (!hasOrdinaryRows)
+
+            if (hasPartialSpans)
+            {
+                var boundaries = new double[columnCount + 1];
+                for (int end = 1; end <= columnCount; end++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    double boundary = boundaries[end - 1] + widths[end - 1];
+                    if (spansByEnd![end] is { } spans)
+                    {
+                        // All spans ending here share the same grid edge.
+                        // A wider earlier span can already satisfy part of
+                        // another span without widening both independently.
+                        foreach (var (start, interval) in spans)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            boundary = Math.Max(boundary, boundaries[start] + interval.Preferred);
+                        }
+                        foreach (var (start, interval) in spans)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (interval.Minimum > boundary - boundaries[start] + .001d) return null;
+                        }
+                    }
+                    if (boundary <= boundaries[end - 1] || boundary > tableAvailableWidth) return null;
+                    boundaries[end] = boundary;
+                    widths[end - 1] = boundary - boundaries[end - 1];
+                }
+                return widths;
+            }
+
+            double fullSpanMinimum = spansByEnd?[columnCount]?.GetValueOrDefault(0).Minimum ?? 0d;
+            if (!hasIndependentCells)
             {
                 double occupiedWidth = Math.Max(fullSpanPreference, fullSpanMinimum);
                 if (occupiedWidth <= 0d || occupiedWidth > tableAvailableWidth || gridPoints.Any(width => width <= 0d))

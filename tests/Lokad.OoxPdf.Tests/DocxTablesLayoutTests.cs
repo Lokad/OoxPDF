@@ -849,18 +849,6 @@ internal static class DocxTablesLayoutTests
             }
         }
 
-        var partial = AutomaticTable([70d, 80d, 90d],
-        [
-            new DocxTableRow([Cell("Partial", 200, span: 2), Cell("Tail", 80)], null),
-            new DocxTableRow([Cell("Left", 60), Cell("Middle", 70), Cell("Right", 80)], null)
-        ]);
-        var actual = Layout(partial);
-        var fallback = Layout(partial with { PreferredWidthType = null, PreferredWidthValue = null });
-        TestAssert.True(actual[0].Table.ResolvedColumnWidths.SequenceEqual(fallback[0].Table.ResolvedColumnWidths),
-            "A partial span retains the ordinary fallback grid.");
-        TestAssert.Equal("Partial", actual[0].Cells[0].TextLines.Single().Text.TrimEnd());
-        TestAssert.Equal("Tail", actual[0].Cells[1].TextLines.Single().Text.TrimEnd());
-
         static DocxTable AutomaticTable(double[] savedGrid, DocxTableRow[] rows) => new("autofit", savedGrid, rows)
         {
             PreferredWidthType = "auto",
@@ -875,6 +863,73 @@ internal static class DocxTablesLayoutTests
 
         static DocxTableRowLayout[] Layout(DocxTable table) => new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
             .Create(DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]) with { PageWidthPoints = 360d },
+                new DocxTests.FamilyWidthTextMeasurer(), default).Pages.Single().Items.OfType<DocxTableRowLayout>().ToArray();
+    }
+
+    public static void DocxAutomaticTableOverlappingSpanWidthsShareTrackBoundaries()
+    {
+        var leftSpan = Row(Cell("Left AB", 300, span: 2), Cell("Right C", 100));
+        var rightSpan = Row(Cell("Left A", 100), Cell("Right BC", 300, span: 2));
+        var regular = Row(Cell("A", 100), Cell("B", 100), Cell("C", 100));
+        CheckOrders([80d, 90d, 70d], [100d, 200d, 100d], [regular, leftSpan, rightSpan]);
+
+        var sparseLeft = Row(Cell("Sparse AB", 150, span: 2), Cell("Last C", 50));
+        var sparseRight = Row(Cell("First A", 50), Cell("Sparse BC", 250, span: 2));
+        CheckOrders([70d, 80d, 90d], [50d, 100d, 150d], [sparseLeft, sparseRight]);
+
+        var omitted = Row(Cell("Only B", 100), Cell("Only C", 100)) with { GridBefore = 1 };
+        var paired = Row(Cell("Pair AB", 200, span: 2), Cell("Pair C", 100));
+        CheckOrders([50d, 60d, 70d], [50d, 150d, 100d], [omitted, paired]);
+
+        var overwide = Table([80d, 90d, 70d], [regular, Row(Cell("Wide AB", 490, span: 2), Cell("Tail C", 100))]);
+        var actual = Layout(overwide);
+        var fallback = Layout(overwide with { PreferredWidthType = null, PreferredWidthValue = null });
+        TestAssert.True(actual[0].Table.ResolvedColumnWidths.SequenceEqual(fallback[0].Table.ResolvedColumnWidths),
+            "An infeasible span retains the ordinary fallback grid.");
+        TestAssert.Equal("Wide AB", actual[1].Cells[0].TextLines.Single().Text.TrimEnd());
+        TestAssert.Equal("Tail C", actual[1].Cells[1].TextLines.Single().Text.TrimEnd());
+
+        static void CheckOrders(double[] savedGrid, double[] expected, DocxTableRow[] sourceRows)
+        {
+            foreach (var order in new[] { sourceRows, sourceRows.Reverse().ToArray() })
+            {
+                var placed = Layout(Table(savedGrid, order));
+                TestAssert.Equal(order.Length, placed.Length);
+                for (int rowIndex = 0; rowIndex < placed.Length; rowIndex++)
+                {
+                    var source = order[rowIndex];
+                    var row = placed[rowIndex];
+                    TestAssert.True(row.Table.ResolvedColumnWidths.SequenceEqual(expected),
+                        "All rows use the same resolved track boundaries in either row order.");
+                    TestAssert.Equal(expected.Sum(), row.Table.ResolvedTableWidth);
+                    TestAssert.Equal(source.Cells.Count, row.Cells.Count);
+                    int track = source.GridBefore;
+                    for (int index = 0; index < row.Cells.Count; index++)
+                    {
+                        var cell = row.Cells[index];
+                        var original = source.Cells[index];
+                        TestAssert.Equal(row.Table.TableX + expected.Take(track).Sum(), cell.X);
+                        TestAssert.Equal(expected.Skip(track).Take(original.GridSpan).Sum(), cell.Width);
+                        TestAssert.Equal(original.Paragraphs.Single().Runs.Single().Text, cell.TextLines.Single().Text.TrimEnd());
+                        track += original.GridSpan;
+                    }
+                }
+            }
+        }
+
+        static DocxTableRow Row(params DocxTableCell[] cells) => new(cells, null);
+
+        static DocxTableCell Cell(string text, int width, int span = 1) => new(
+            [DocxTests.CreateDocxLayoutParagraph(text, 10d, 12d)], null, null, null, null, [],
+            DocxTableCellMargins.Empty with { LeftPoints = 2d, RightPoints = 2d },
+            PreferredWidthPoints: width, PreferredWidthValue: (width * 20).ToString(CultureInfo.InvariantCulture),
+            PreferredWidthType: "dxa", GridSpan: span, GridSpanValue: span == 1 ? null : span.ToString(CultureInfo.InvariantCulture));
+
+        static DocxTable Table(double[] savedGrid, DocxTableRow[] rows) => new("autofit", savedGrid, rows)
+        { PreferredWidthType = "auto", PreferredWidthValue = "0" };
+
+        static DocxTableRowLayout[] Layout(DocxTable table) => new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .Create(DocxTests.CreateLayoutTestDocument([new DocxTableElement(table)]) with { PageWidthPoints = 500d },
                 new DocxTests.FamilyWidthTextMeasurer(), default).Pages.Single().Items.OfType<DocxTableRowLayout>().ToArray();
     }
 
