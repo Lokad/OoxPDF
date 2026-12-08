@@ -1591,6 +1591,7 @@ internal static class DocxGlyphlessAnchorTests
             """;
         string control = Document(anchor);
         string framed = Document(inline, frame);
+        const string keepOff = """<w:keepNext w:val="0"/>""";
         string ordinary = Document(inline);
         const string blank = "<w:p/>";
         string joined = Document(inline, frame, $"<w:p><w:pPr>{frame}</w:pPr></w:p>");
@@ -1604,6 +1605,12 @@ internal static class DocxGlyphlessAnchorTests
             PdfPage expected = Render(control, resolver, mode, geometry).Single();
             PdfPage inlinePage = Render(ordinary, resolver, mode, geometry).Single();
             TestAssert.Equal(expected.Content, actual.Content);
+            TestAssert.Equal(actual.Content, Render(Document(inline, keepOff + frame), resolver, mode, geometry).Single().Content);
+            foreach (string unsupportedKeep in new[] { "<w:keepNext/>", """<w:keepNext w:val="invalid"/>""", keepOff + keepOff })
+            {
+                string fallback = Render(Document(inline, unsupportedKeep), resolver, mode, geometry).Single().Content;
+                TestAssert.Equal(fallback, Render(Document(inline, unsupportedKeep + frame), resolver, mode, geometry).Single().Content);
+            }
             TestAssert.True(PaintedFrame(expected).SequenceEqual(PaintedFrame(actual)),
                 "The projected frame paints in the same rectangle as the explicit page anchor.");
             TestAssert.True(!PaintedFrame(inlinePage).SequenceEqual(PaintedFrame(actual)),

@@ -453,7 +453,7 @@ internal sealed partial class DocxReader
         if (source.Parent?.Name != WordprocessingNamespace + "body" ||
             source.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is not { } frame ||
             source.Elements().Take(3).ToArray() is not [var properties, var run] || properties != frame.Parent ||
-            properties.Elements().Skip(1).Any() || run.Name != WordprocessingNamespace + "r" ||
+            run.Name != WordprocessingNamespace + "r" ||
             paragraph is not { Runs.Count: 0, ParagraphMarkRun.Text.Length: 0, Revisions.Count: 0,
                 BookmarkAnchors.Count: 0, CommentRanges.Count: 0, FieldReferences.Count: 0, InlineReferences.Count: 0,
                 Hyperlinks.Count: 0, ListLabel: null, Shading: null, HasDeletedParagraphMark: false } ||
@@ -461,6 +461,13 @@ internal sealed partial class DocxReader
                 IsCroppedOut: false, Crop.IsEmpty: true, Fill.IsEmpty: true, WidthPoints: > 0d, HeightPoints: > 0d,
                 Opacity: 1d, BackingFill: null, RasterFallback: null, Revisions.Count: 0 } image] ||
             !(OoxImageDecoder.IsPngContentType(image.ContentType) || OoxImageDecoder.IsJpegContentType(image.ContentType)))
+            return null;
+
+        var additionalProperties = properties.Elements().Where(property => property != frame).Take(2).ToArray();
+        if (additionalProperties is not [] &&
+            (additionalProperties is not [var keepNext] || keepNext.Name != WordprocessingNamespace + "keepNext" ||
+             !OoxBoolean.IsOff(ReadToken(keepNext, "val")) || keepNext.HasElements || keepNext.Value.Length != 0 ||
+             keepNext.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != WordprocessingNamespace + "val")))
             return null;
 
         XElement? drawing = run.Elements().Take(3).ToArray() switch
