@@ -383,10 +383,20 @@ internal static partial class DocxInlineCompositionTests
                 TestAssert.True(ReadPictureBounds(Paint(570)).Single().Bounds.Width < 570d,
                     "An image that would exceed the physical sheet retains the existing fallback.");
             if (owner == "box")
+            {
                 TestAssert.True(ReadPictureBounds(Paint(480, "normAutofit")).Single().Bounds.Width < 480d,
                     "Text autofit keeps its existing fallback.");
+                var standalone = ReadPictureBounds(Paint(480, includeTabs: false)).Single();
+                TestAssert.Equal(480d, standalone.Bounds.Width);
+                TestAssert.Equal(30d, standalone.Bounds.Height);
+                TestAssert.Equal(468d, standalone.Clip.Width);
+                TestAssert.True(standalone.Bounds.X + standalone.Bounds.Width > standalone.Clip.X + standalone.Clip.Width,
+                    "The fixed textbox clips the standalone picture at its authored extent.");
+                TestAssert.True(ReadPictureBounds(Paint(480, "normAutofit", includeTabs: false)).Single().Bounds.Width < 480d,
+                    "A standalone picture in a textbox with text autofit still fits its viewport.");
+            }
 
-            PdfPage Paint(int imageWidth, string autofit = "noAutofit")
+            PdfPage Paint(int imageWidth, string autofit = "noAutofit", bool includeTabs = true)
             {
                 var document = ReadMutation("docx-run-picture-visible", mode, false, false, (xml, w, _) =>
                 {
@@ -401,9 +411,10 @@ internal static partial class DocxInlineCompositionTests
                     var properties = paragraph.Element(w + "pPr")!;
                     properties.Element(w + "spacing")!.ReplaceWith(new XElement(w + "spacing",
                         new XAttribute(w + "before", "0"), new XAttribute(w + "after", "0")));
-                    properties.Add(new XElement(w + "tabs",
-                        new XElement(w + "tab", new XAttribute(w + "val", "left"), new XAttribute(w + "pos", "1660")),
-                        new XElement(w + "tab", new XAttribute(w + "val", "center"), new XAttribute(w + "pos", "4025"))));
+                    if (includeTabs)
+                        properties.Add(new XElement(w + "tabs",
+                            new XElement(w + "tab", new XAttribute(w + "val", "left"), new XAttribute(w + "pos", "1660")),
+                            new XElement(w + "tab", new XAttribute(w + "val", "center"), new XAttribute(w + "pos", "4025"))));
                     XNamespace wp = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
                     XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
                     foreach (var extent in drawing.Descendants(wp + "extent").Concat(
@@ -412,8 +423,10 @@ internal static partial class DocxInlineCompositionTests
                         extent.SetAttributeValue("cx", imageWidth * 12700);
                         extent.SetAttributeValue("cy", 381000);
                     }
-                    paragraph.Add(PictureCellRun(w, new XElement(w + "tab")), PictureCellRun(w, drawing),
-                        PictureCellRun(w, new XElement(w + "tab")), PictureCellRun(w, PictureCellText(w, " ")));
+                    if (includeTabs) paragraph.Add(PictureCellRun(w, new XElement(w + "tab")));
+                    paragraph.Add(PictureCellRun(w, drawing));
+                    if (includeTabs)
+                        paragraph.Add(PictureCellRun(w, new XElement(w + "tab")), PictureCellRun(w, PictureCellText(w, " ")));
                     if (owner == "body") MovePictureParagraphToBody(paragraph, w);
                     if (owner == "box") MoveIntoFixedTextBox(paragraph, w, wp, a, autofit);
                 });

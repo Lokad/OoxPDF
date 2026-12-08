@@ -2745,7 +2745,13 @@ internal sealed partial class DocxLayoutEngine
                     continue;
                 }
 
-                var (imageWidth, imageHeight) = ResolveInlineImageSize(image, bodyWidth,
+                // A fixed textbox owns the viewport. A standalone ordinary picture keeps its authored extent inside it.
+                double pictureWidthLimit = hasFixedTextBoxFlowClip && paragraph.Alignment == DocxTextAlignment.Left &&
+                    paragraph is { Images.Count: 1, ListLabel: null, Equations.Count: 0, InlineTextBoxes.Count: 0 } &&
+                    DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) && paragraph.Runs.All(run => run.Text.Length == 0) &&
+                    image is { ContentType: "image/png" or "image/jpeg", Opacity: > 0d, InlineBaselineOffsetPoints: 0d, Revisions.Count: 0 } &&
+                    IsUntransformedEmbeddedPicture(image) ? double.PositiveInfinity : bodyWidth;
+                var (imageWidth, imageHeight) = ResolveInlineImageSize(image, pictureWidthLimit,
                     textMeasurer is null ? paragraphSpacingScale : 1d);
                 double imageX = paragraph.EffectiveProperties.Alignment switch
                 {
