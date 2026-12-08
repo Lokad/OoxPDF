@@ -2072,6 +2072,58 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxAutoHeightLegacyFrameWrapsFollowerAfterPageBreakBefore()
+    {
+        const string spacing = """
+            <w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>
+            """;
+        const string frame = """
+            <w:framePr w:w="2000" w:wrap="around" w:vAnchor="text" w:hAnchor="text" w:x="0"/>
+            """;
+        const string runProperties = """<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="20"/></w:rPr>""";
+        const string previous = "BEFORE THE BREAK", follower = "FRAME FOLLOWER";
+        string[] labels = ["FRAME FIRST", "FRAME SECOND", "FRAME THIRD"];
+        string runs = string.Join("<w:r><w:br/></w:r>", labels.Select(label => $"<w:r>{runProperties}<w:t>{label}</w:t></w:r>"));
+        string framed = $"<w:p><w:pPr>{spacing}{frame}<w:pageBreakBefore/></w:pPr>{runs}</w:p>";
+        string following = Paragraph(follower, spacing, runProperties);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+
+        foreach (var (mode, geometry) in Views())
+        {
+            PdfPage[] pages = Render(Paragraph(previous, spacing, runProperties) + framed + following);
+            TestAssert.Equal(2, pages.Length);
+            TestAssert.Equal(1, FindLabel(pages, previous).Page);
+            var first = FindLabel(pages, labels[0]);
+            TestAssert.Equal(2, first.Page);
+            for (int line = 1; line < labels.Length; line++)
+            {
+                var placed = FindLabel(pages, labels[line]);
+                TestAssert.Equal(first.Page, placed.Page);
+                Close(first.X, placed.X);
+                Close(first.Y - 12d * line, placed.Y);
+            }
+            var next = FindLabel(pages, follower);
+            TestAssert.Equal(first.Page, next.Page);
+            Close(first.X + 100d, next.X);
+            Close(first.Y, next.Y);
+            PortableRenderingTests.ReadPaintedSourceLabels(pages[1], [.. labels, follower]);
+
+            // A break coalesced at the beginning leaves all lines in ordinary flow.
+            PdfPage[] firstPage = Render(framed + following);
+            TestAssert.Equal(1, firstPage.Length);
+            var ordinaryFrame = FindLabel(firstPage, labels[0]);
+            var ordinaryNext = FindLabel(firstPage, follower);
+            Close(ordinaryFrame.X, ordinaryNext.X);
+            Close(ordinaryFrame.Y - 36d, ordinaryNext.Y);
+
+            PdfPage[] Render(string body) =>
+                RenderFrameBody(body, 8000, resolver, mode, geometry, width: 9600, margin: 800);
+        }
+
+        static void Close(double expected, double observed) => TestAssert.True(Math.Abs(expected - observed) < .02d,
+            $"Expected {expected}pt, observed {observed}pt.");
+    }
+
     public static void DocxLegacyFrameUsesMeasuredWidthWhenOmitted()
     {
         const string frameLabel = "Measured frame";

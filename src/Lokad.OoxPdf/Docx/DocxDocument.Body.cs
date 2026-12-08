@@ -88,7 +88,8 @@ internal sealed record DocxFloatingDrawing(
     public bool IsAutomaticMarginLegacySideFrame => IsLegacyParagraphFrame && WrapKind == DocxFloatingWrapKind.Square &&
         HorizontalRelativeFromValue == "margin" && VerticalRelativeFromValue == "margin" && ExtentCyValue is null;
     public bool IsColumnRelativeLegacyFrame => IsLegacyParagraphFrame &&
-        HorizontalRelativeFromValue == "column" && VerticalRelativeFromValue == "paragraph" && ExtentCyValue is not null;
+        HorizontalRelativeFromValue == "column" && VerticalRelativeFromValue == "paragraph";
+    public bool IsAutoHeightColumnLegacyFrame => IsColumnRelativeLegacyFrame && ExtentCyValue is null;
     public bool IsAutomaticPageLegacyFrame => IsLegacyParagraphFrame && VerticalRelativeFromValue == "page" &&
         WrapKind == DocxFloatingWrapKind.TopAndBottom && ExtentCyValue is null;
     public bool IsLegacyTopAndBottomFrame => IsLegacyParagraphFrame && !IsFixedLegacyParagraphFrame &&

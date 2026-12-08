@@ -19449,6 +19449,7 @@
     "=PdfCrossReferencesAndStreamLengthsMatchFileContents"
   ],
   "docx-glyphless-anchors": [
+    "=DocxAutoHeightLegacyFrameWrapsFollowerAfterPageBreakBefore",
     "=DocxFixedTextRelativeLegacyFrameReservesAuthoredNotBesideHeight",
     "=DocxLegacyPictureMovesWithItsCaptionAndWrapsFollower",
     "=DocxDirectLegacyPictureFrameMatchesPageAnchorAndKeepsMark",

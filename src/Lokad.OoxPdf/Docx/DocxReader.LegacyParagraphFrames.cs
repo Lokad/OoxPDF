@@ -39,9 +39,10 @@ internal sealed partial class DocxReader
             bool pageAutomatic = current is { Drawing.IsAutomaticPageLegacyFrame: true };
             if (current is not null &&
                 block == current.FirstBlock + current.Count + (crossesFramedTable || paragraph.PageBreakBefore ? 1 : 0) &&
+                (ordinaryAnchor || !pageAutomatic && !current.Drawing.IsAutoHeightColumnLegacyFrame) &&
                 (current.Drawing.DropCapBaselineOffsetPoints is not null
                     ? ordinaryAnchor && MatchesDropCapOwner(current, paragraph)
-                    : pageAutomatic ? ordinaryAnchor : paragraph.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text))))
+                    : pageAutomatic || paragraph.Runs.Any(run => !string.IsNullOrWhiteSpace(run.Text))))
                 (frames ??= []).Add(new(current.FirstBlock, current.Count,
                     current.Drawing with { LayoutBlockIndex = block }, current.HasVanishedLeadingMark));
             if (table is not null && ordinaryAnchor && block == table.FirstBlock + table.Count)
@@ -49,7 +50,7 @@ internal sealed partial class DocxReader
             return;
         }
 
-        if (paragraph.PageBreakBefore || paragraph.KeepRules.KeepNext == true || paragraph.ListLabel is not null ||
+        if (paragraph.KeepRules.KeepNext == true || paragraph.ListLabel is not null ||
             paragraph.BookmarkAnchors.Count != 0 || paragraph.CommentRanges.Count != 0 ||
             properties!.Element(WordprocessingNamespace + "sectPr") is not null)
             return;
@@ -68,12 +69,15 @@ internal sealed partial class DocxReader
                 ignoreHardBreaks: ignoreHardBreaks))
                 pending = current with { LastParagraph = source, Count = current.Count + 1 };
         }
-        else if (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null &&
+        else if (!paragraph.PageBreakBefore &&
+            preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null &&
             ReadLegacyPictureCaptionFrame(source, paragraph, frame, border, token) is { } pictureFrame)
         {
             pending = new(frame, border, source, block, 1, pictureFrame);
         }
-        else if (ReadLegacyParagraphFrame(frame, border, ReadDropCap(source, paragraph, frame, border, token)) is { } drawing &&
+        else if (ReadLegacyParagraphFrame(frame, border, ReadDropCap(source, paragraph, frame, border, token),
+            pageBreakBefore: paragraph.PageBreakBefore) is { } drawing &&
+            (!paragraph.PageBreakBefore || drawing.IsAutoHeightColumnLegacyFrame) &&
             (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null ||
              ReferenceEquals(preceding, precedingLegacyPictureFrame) && drawing.IsAutomaticPageLegacyFrame) &&
             (!drawing.HasIntrinsicLegacyFrameWidth || DocxPlainBodyFrame.IsPlainParagraph(paragraph)) &&
@@ -389,7 +393,7 @@ internal sealed partial class DocxReader
     }
 
     private static DocxFloatingDrawing? ReadLegacyParagraphFrame(XElement frame, XElement? border,
-        (int HeightTwips, double BaselineOffset)? dropCap, bool useImplicitMarginOffset = false)
+        (int HeightTwips, double BaselineOffset)? dropCap, bool useImplicitMarginOffset = false, bool pageBreakBefore = false)
     {
         // Fixed heights use the authored viewport, with the same ink and
         // page-ownership checks as measured frames.
@@ -412,10 +416,12 @@ internal sealed partial class DocxReader
             wrap == "notBeside" && heightRule is (null or "auto") && y is >= 0;
         bool automaticMarginFrame = horizontalReference == "margin" && verticalReference == "margin" &&
             heightRule is null or "auto";
-        // An implicit text-relative x starts at the live body column. The
-        // text-relative y belongs to the first following paragraph in that column.
+        // The text-relative origin uses the live column and the following
+        // paragraph. An explicit page break also admits a measured side frame.
+        bool autoHeightColumnStart = pageBreakBefore && wrap == "around" && heightRule is null or "auto";
         bool columnFrame = horizontalReference == "text" && verticalReference == "text" &&
-            wrap is ("around" or "notBeside") && heightRule == "exact" && align is null && (x is null or 0) && (y is null or >= 0);
+            wrap is ("around" or "notBeside") && (heightRule == "exact" || autoHeightColumnStart) &&
+            align is null && (x is null or 0) && (y is null or >= 0);
         // An omitted width is intrinsic for a direct, unbordered side frame.
         // An explicit zero width retains its existing flow behavior.
         bool intrinsicWidth = dropCap is not null || frame.Attribute(WordprocessingNamespace + "w") is null && border is null &&

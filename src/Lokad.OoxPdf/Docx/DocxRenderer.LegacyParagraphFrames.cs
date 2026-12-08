@@ -148,6 +148,13 @@ internal sealed partial class DocxRenderer
         {
             if (drawing.AnchorColumnIndex is not int columnIndex || (uint)columnIndex >= (uint)page.ColumnFrames.Count)
                 return false;
+            // An auto-height side frame uses the follower that opens the sheet.
+            // A coalesced break at the start of the document has no prior page.
+            if (drawing.Drawing.IsAutoHeightColumnLegacyFrame &&
+                (pageIndex == 0 || columnIndex != 0 || page.ColumnFrames.Count != 1 ||
+                 page.Items.FirstOrDefault() is not DocxTextLineLayout { IsFirstParagraphLine: true } first ||
+                 first.SourceBlockIndex != drawing.Drawing.LayoutBlockIndex))
+                return false;
             var column = page.ColumnFrames[columnIndex];
             double clearWidth = column.X + column.Width - left - width;
             if (left < column.X || clearWidth < 0d ||

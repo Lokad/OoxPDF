@@ -468,6 +468,8 @@ internal sealed partial class DocxRenderer
             DocxLegacyParagraphFrame[] fallbackFrames = [];
             if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.KeepsLegacyPictureWithCaption))
                 fallbackFrames = original.LegacyParagraphFrames.Where(frame => !frame.Drawing.KeepsLegacyPictureWithCaption).ToArray();
+            else if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsAutoHeightColumnLegacyFrame))
+                fallbackFrames = original.LegacyParagraphFrames.Where(frame => !frame.Drawing.IsAutoHeightColumnLegacyFrame).ToArray();
             else if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsColumnRelativeLegacyFrame))
                 fallbackFrames = original.LegacyParagraphFrames.Where(frame => !frame.Drawing.IsColumnRelativeLegacyFrame).ToArray();
             else if (document.LegacyParagraphFrames.Any(frame => frame.Drawing.IsVmlBodyTextBox))
@@ -1361,6 +1363,9 @@ internal sealed partial class DocxRenderer
             var placed = displaced.FloatingDrawings[index];
             if (!ReferenceEquals(original.Drawing, placed.Drawing) || original.AnchorPageIndex != placed.AnchorPageIndex ||
                 original.AnchorColumnIndex != placed.AnchorColumnIndex)
+                return null;
+            if (original.Drawing.IsAutoHeightColumnLegacyFrame &&
+                (original.PlacedTop != placed.PlacedTop || original.ExtentHeightPoints != placed.ExtentHeightPoints))
                 return null;
             if (original.Drawing.IsBodyWrapRectangle)
             {
