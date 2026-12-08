@@ -491,7 +491,8 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken,
         IDocxTextMeasurer? unscaledTextMeasurer,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations,
-        IReadOnlyDictionary<DocxFloatingDrawing, DocxParagraphWrapPlacement>? paragraphWraps)
+        IReadOnlyDictionary<DocxFloatingDrawing, DocxParagraphWrapPlacement>? paragraphWraps,
+        IReadOnlyDictionary<DocxFloatingDrawing, (int Page, DocxRelatedStoryLayout Story)>? measuredLegacyPictureFrames)
     {
         var drawings = document.FloatingDrawings;
         var layouts = new DocxFloatingDrawingLayout[drawings.Count];
@@ -590,6 +591,17 @@ internal sealed partial class DocxLayoutEngine
                 else applied = null;
             }
             int? anchorPageIndex = textFrame?.PageIndex ?? continuationBlock?.FirstPageIndex ?? sourceBlock?.FirstPageIndex;
+            DocxRelatedStoryLayout? measuredTextBox = null;
+            if (drawing.KeepsLegacyPictureWithCaption)
+            {
+                if (measuredLegacyPictureFrames?.TryGetValue(drawing, out var captionFrame) == true && captionFrame.Page == anchorPageIndex)
+                    measuredTextBox = captionFrame.Story;
+                else
+                {
+                    sourceBlock = null;
+                    anchorPageIndex = null;
+                }
+            }
             var paragraphReference = continuationBlock;
             if (sourceBlock is not null && paragraphWraps?.TryGetValue(drawing, out var boxWrap) == true &&
                 boxWrap.Page == anchorPageIndex && boxWrap.AnchorTop is { } anchorTop)
@@ -620,6 +632,7 @@ internal sealed partial class DocxLayoutEngine
                 unscaledTextMeasurer: unscaledTextMeasurer,
                 mathEquations: mathEquations,
                 textFrame: textFrame,
+                measuredTextBox: measuredTextBox,
                 bodyCellAnchor: cellAnchor,
                 paragraphReferenceBounds: paragraphReference,
                 hasBodyParagraphOwner: hasBodyParagraphOwner,

@@ -2,7 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
-using Lokad.OoxPdf.Imaging;
 using Lokad.OoxPdf.Ooxml;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
@@ -457,10 +456,7 @@ internal sealed partial class DocxReader
             paragraph is not { Runs.Count: 0, ParagraphMarkRun.Text.Length: 0, Revisions.Count: 0,
                 BookmarkAnchors.Count: 0, CommentRanges.Count: 0, FieldReferences.Count: 0, InlineReferences.Count: 0,
                 Hyperlinks.Count: 0, ListLabel: null, Shading: null, HasDeletedParagraphMark: false } ||
-            paragraph.Images is not [{ Bytes.Length: > 0, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false,
-                IsCroppedOut: false, Crop.IsEmpty: true, Fill.IsEmpty: true, WidthPoints: > 0d, HeightPoints: > 0d,
-                Opacity: 1d, BackingFill: null, RasterFallback: null, Revisions.Count: 0 } image] ||
-            !(OoxImageDecoder.IsPngContentType(image.ContentType) || OoxImageDecoder.IsJpegContentType(image.ContentType)))
+            paragraph.Images is not [var image] || !IsPlainLegacyFramePicture(image))
             return null;
 
         var additionalProperties = properties.Elements().Where(property => property != frame).Take(2).ToArray();

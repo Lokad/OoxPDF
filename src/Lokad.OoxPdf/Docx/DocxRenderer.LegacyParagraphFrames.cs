@@ -179,7 +179,8 @@ internal sealed partial class DocxRenderer
         }
 
         bool containsTable = drawing.Drawing.TextBoxBodyElements is [DocxTableElement];
-        if ((drawing.Drawing.IsVmlBodyTextBox || drawing.Drawing.IsColumnRelativeLegacyFrame || containsTable) &&
+        if ((drawing.Drawing.IsVmlBodyTextBox || drawing.Drawing.IsColumnRelativeLegacyFrame ||
+            drawing.Drawing.KeepsLegacyPictureWithCaption || containsTable) &&
             IntersectsAnotherFrame(layout, drawing, pageIndex, left, top, width, bottom, token)) return false;
 
         if (containsTable)

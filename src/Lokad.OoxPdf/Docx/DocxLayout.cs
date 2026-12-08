@@ -616,11 +616,15 @@ internal sealed partial class DocxLayoutEngine
         var hiddenBodyAnchorRectangles = IndexHiddenBodyAnchorRectangles(document, cancellationToken);
         Dictionary<DocxDrawingTextSource, DocxFloatingDrawing?>? paragraphRectangularPictures = null;
         Dictionary<int, DocxFloatingDrawing>? columnLegacyFrames = null;
+        Dictionary<int, DocxFloatingDrawing>? legacyPictureCaptionFrames = null;
+        Dictionary<DocxFloatingDrawing, (int Page, DocxRelatedStoryLayout Story)>? measuredLegacyPictureFrames = null;
         foreach (var drawing in document.FloatingDrawings)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (drawing is { IsColumnRelativeLegacyFrame: true, WrapKind: DocxFloatingWrapKind.Square, LayoutBlockIndex: int owner })
                 (columnLegacyFrames ??= []).TryAdd(owner, drawing);
+            if (drawing is { KeepsLegacyPictureWithCaption: true, LayoutBlockIndex: int follower })
+                (legacyPictureCaptionFrames ??= []).TryAdd(follower, drawing);
         }
         Dictionary<int, DocxFloatingDrawing>? openingColumnLegacyFrames = null;
         if (columnLegacyFrames is not null)
@@ -2080,6 +2084,39 @@ internal sealed partial class DocxLayoutEngine
             return true;
         }
 
+        bool AdvanceForLegacyPictureCaptionFrame(int sourceBlockIndex, DocxParagraph follower, double beforeSpacing)
+        {
+            if (legacyPictureCaptionFrames is null || !legacyPictureCaptionFrames.TryGetValue(sourceBlockIndex, out var drawing) ||
+                textMeasurer is null || paragraphSpacingScale != 1d || page.ColumnFrames.Count != 1 ||
+                continuousColumnBand is not null || balancedColumnPlan is not null || hasNormalNotes ||
+                HasStaticSectionContent(page.PageSettings) || !DocxPlainBodyFrame.IsPlainParagraph(follower) ||
+                follower is not { PageBreakBefore: false, KeepRules.KeepLines: not true, KeepRules.KeepNext: not true } ||
+                beforeSpacing != 0d || follower.SpacingBeforePoints != 0d ||
+                ReadEmuPoints(drawing.ExtentCxValue) is not (> 0d and double frameWidth) || frameWidth >= width)
+                return false;
+
+            var source = new DocxRelatedStory(DocxRelatedStoryKind.TextBox, "floating-drawing", null,
+                drawing.TextBoxBodyElements, null);
+            var story = CreateTextBoxStoryLayout(source, frameWidth, textMeasurer, defaultTabStopPoints, paragraphSpacingScale,
+                pageNumber: null, pageCount: null, cancellationToken, mathEquations: null);
+            if (story is not { HasResolvedCounterInputs: true, ContentHeight: > 0d, InlineImages: [var picture] } ||
+                picture.Width != picture.Image.WidthPoints || picture.Height != picture.Image.HeightPoints ||
+                picture.ClipBounds is not null || picture.X < 0d || picture.X + picture.Width > frameWidth ||
+                picture.Y < -story.ContentHeight || picture.Y + picture.Height > .000001d)
+                return false;
+
+            double bottom = CurrentParagraphFrameBottom();
+            bool advance = !FitsLineAdvance(story.ContentHeight, cursorY - bottom);
+            if (advance && !CanRehomeOwnWrapRectangle(story.ContentHeight, bottom)) return false;
+            if (advance) AdvanceColumnOrPage();
+
+            // The first body line after the frame supplies its source anchor.
+            // Keep the frame's measured story with that page through wrapping.
+            (measuredLegacyPictureFrames ??= new(ReferenceEqualityComparer.Instance))
+                [drawing] = (pages.Count, story);
+            return advance;
+        }
+
         void AdvanceColumnOrPage(int? nextColumn = null, double paragraphBefore = 0d)
         {
             int targetColumn = nextColumn ?? activeColumnIndex + 1;
@@ -3308,7 +3345,8 @@ internal sealed partial class DocxLayoutEngine
                 AdvanceColumnOrPage();
             RegisterInFlightFootnotesForSourceBlock(elementIndex);
             DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph, pendingSpacingAfter, paragraphSpacingScale);
-            if (TryAdvanceColumnForLegacyFrame(elementIndex, paragraph, spacingProfile.AppliedBeforeSpacing))
+            if (AdvanceForLegacyPictureCaptionFrame(elementIndex, paragraph, spacingProfile.AppliedBeforeSpacing) ||
+                TryAdvanceColumnForLegacyFrame(elementIndex, paragraph, spacingProfile.AppliedBeforeSpacing))
                 spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph, pendingSpacingAfter, paragraphSpacingScale);
             // The laid-in-flow table has already consumed the clearance. A
             // textless owner at an admitted continuous boundary has no further
@@ -5153,7 +5191,8 @@ internal sealed partial class DocxLayoutEngine
         DocxLayoutPage[] pagesWithStaticText = staticContent.Pages.ToArray();
         IReadOnlyDictionary<int, double> footerContentTopByPage = staticContent.FooterContentTopByPage;
         var floatingDrawings = CreateFloatingDrawingLayouts(document, pagesWithStaticText, textMeasurer, defaultTabStopPoints,
-            paragraphSpacingScale, cancellationToken, unscaledTextMeasurer, mathEquations, appliedParagraphBands);
+            paragraphSpacingScale, cancellationToken, unscaledTextMeasurer, mathEquations, appliedParagraphBands,
+            measuredLegacyPictureFrames);
         DocxFloatingDrawingLayout[]? confirmedRectangles = null;
         if (appliedParagraphBands is not null)
             for (int index = 0; index < floatingDrawings.Count; index++)

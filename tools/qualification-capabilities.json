@@ -19431,6 +19431,8 @@
   ],
   "docx-glyphless-anchors": [
     "=DocxFixedTextRelativeLegacyFrameReservesAuthoredNotBesideHeight",
+    "=DocxLegacyPictureMovesWithItsCaptionAndWrapsFollower",
+    "=DocxDirectLegacyPictureFrameMatchesPageAnchorAndKeepsMark",
     "=DocxGroupedLegacyTextFrameWrapsAtFollowingParagraph",
     "=DocxLegacyFrameRunBreaksFollowCompatibilitySetting",
     "=DocxColumnRelativeLegacyFrameKeepsSixLinesTogetherAndWrapsFollower",

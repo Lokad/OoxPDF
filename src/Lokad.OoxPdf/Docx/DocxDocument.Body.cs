@@ -76,6 +76,7 @@ internal sealed record DocxFloatingDrawing(
     public bool IsFixedBodyWrapRectangle { get; init; }
     public bool IsCellSquareWrapRectangle { get; init; }
     public bool IsLegacyParagraphFrame { get; init; }
+    internal bool KeepsLegacyPictureWithCaption { get; init; }
     internal double? DropCapBaselineOffsetPoints { get; init; }
     public bool IsVmlBodyTextBox { get; init; }
     public double? LegacyPictureFrameHorizontalSpacePoints { get; init; }

@@ -1673,6 +1673,64 @@ internal static class DocxGlyphlessAnchorTests
                 """, TestFixtures.CreateRgbPng(1, 1, [255, 0, 0]));
     }
 
+    public static void DocxLegacyPictureMovesWithItsCaptionAndWrapsFollower()
+    {
+        const string frame = """<w:framePr w:w="2000" w:wrap="around" w:vAnchor="text" w:hAnchor="margin"/>""";
+        const string exact = """<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>""";
+        const string caption = "Picture caption";
+        const string follower = "Following body label";
+        string[] labels = Enumerable.Range(1, 23).Select(number => $"Filler {number:D2}").ToArray();
+        string fitting = Document(18, frame);
+        string overflowing = Document(23, frame);
+        string oversized = Document(23, frame, pictureHeight: 340);
+        string oversizedInline = Document(23, "", pictureHeight: 340);
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            CheckFrame(Render(fitting, resolver, mode, geometry), lastPrefix: labels[17], expectedPage: 1);
+            CheckFrame(Render(overflowing, resolver, mode, geometry), lastPrefix: labels[22], expectedPage: 2);
+            TestAssert.True(Render(oversized, resolver, mode, geometry).Select(page => page.Content)
+                .SequenceEqual(Render(oversizedInline, resolver, mode, geometry).Select(page => page.Content)),
+                "A frame that cannot fit on a fresh page retains the original picture and caption flow.");
+        }
+
+        string Document(int prefixCount, string properties, int pictureHeight = 80)
+        {
+            string prefix = string.Concat(labels.Take(prefixCount).Select(label => Paragraph(label, exact)));
+            string picture = TestFixtures.DocxInlinePngRun.Replace("cx=\"914400\" cy=\"914400\"",
+                FormattableString.Invariant($"cx=\"1016000\" cy=\"{pictureHeight * 12700}\""), StringComparison.Ordinal);
+            string input = TestFixtures.WriteDocxInlinePng($"""
+                {prefix}
+                <w:p><w:pPr><w:spacing w:before="0" w:after="0"/>{properties}</w:pPr>
+                {picture}<w:r><w:t>{caption}</w:t></w:r></w:p>
+                {Paragraph(follower, exact)}
+                """, TestFixtures.CreateRgbPng(1, 1, [255, 0, 0]));
+            var parts = ReadParts(input);
+            string document = System.Text.Encoding.UTF8.GetString(parts["word/document.xml"]);
+            parts["word/document.xml"] = TestFixtures.Utf8(document.Replace("""<w:pgSz w:w="12240" w:h="15840"/>""",
+                """<w:pgSz w:w="9600" w:h="8000"/><w:pgMar w:top="800" w:bottom="800" w:left="800" w:right="800"/>""",
+                StringComparison.Ordinal));
+            return TestFixtures.WriteTempPackage(".docx", parts);
+        }
+
+        static void CheckFrame(PdfPage[] pages, string lastPrefix, int expectedPage)
+        {
+            TestAssert.Equal(expectedPage, pages.Length);
+            var picturePage = pages[expectedPage - 1];
+            double[] picture = PaintedFrame(picturePage);
+            TestAssert.True(picture.Take(3).SequenceEqual(new[] { 80d, 80d, 40d }),
+                "The picture retains its full extent at the frame's left edge.");
+            var captionLine = FindLabel(pages, caption);
+            var followerLine = FindLabel(pages, follower);
+            TestAssert.Equal(1, FindLabel(pages, lastPrefix).Page);
+            TestAssert.True(captionLine.Page == expectedPage && captionLine.X == 40d &&
+                picture[3] - captionLine.Y is > 5d and < 15d, "The caption paints below its picture.");
+            TestAssert.True(followerLine.Page == expectedPage && followerLine.X == 140d &&
+                picture[3] + picture[1] - followerLine.Y is > 5d and < 15d,
+                "The next body line paints beside the frame's right edge.");
+        }
+    }
+
     public static void DocxGroupedLegacyTextFrameWrapsAtFollowingParagraph()
     {
         const string frame = """

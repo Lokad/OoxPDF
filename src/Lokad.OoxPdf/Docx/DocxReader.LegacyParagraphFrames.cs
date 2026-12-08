@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Xml.Linq;
+using Lokad.OoxPdf.Imaging;
 using Lokad.OoxPdf.Ooxml;
 using static Lokad.OoxPdf.Ooxml.OoxNamespaces;
 
@@ -61,11 +62,16 @@ internal sealed partial class DocxReader
              SamePageFrameWithUnstatedHorizontalProperties(current.Properties, frame)) &&
             XNode.DeepEquals(current.Border, border))
         {
-            if (!current.Drawing.HasIntrinsicLegacyFrameWidth &&
+            if (!current.Drawing.HasIntrinsicLegacyFrameWidth && !current.Drawing.KeepsLegacyPictureWithCaption &&
                 HasOnlyParagraphText(source, token, allowSmartTags: current.Drawing.IsAutomaticPageLegacyFrame,
                 allowLineBreaks: current.Drawing.IsAutomaticMarginLegacySideFrame || current.Drawing.IsColumnRelativeLegacyFrame,
                 ignoreHardBreaks: ignoreHardBreaks))
                 pending = current with { LastParagraph = source, Count = current.Count + 1 };
+        }
+        else if (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null &&
+            ReadLegacyPictureCaptionFrame(source, paragraph, frame, border, token) is { } pictureFrame)
+        {
+            pending = new(frame, border, source, block, 1, pictureFrame);
         }
         else if (ReadLegacyParagraphFrame(frame, border, ReadDropCap(source, paragraph, frame, border, token)) is { } drawing &&
             (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null ||
@@ -85,6 +91,39 @@ internal sealed partial class DocxReader
                 ReadOnOff(properties.Element(w + "rPr")?.Element(w + "vanish")) == true;
             pending = new(frame, border, source, block, 1, drawing, vanishedMark);
         }
+    }
+
+    private static bool IsPlainLegacyFramePicture(DocxInlineImage picture) =>
+        picture is { Bytes.Length: > 0, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false,
+            IsCroppedOut: false, Crop.IsEmpty: true, Fill.IsEmpty: true, WidthPoints: > 0d, HeightPoints: > 0d,
+            Opacity: 1d, BackingFill: null, RasterFallback: null, Revisions.Count: 0 } &&
+        (OoxImageDecoder.IsPngContentType(picture.ContentType) || OoxImageDecoder.IsJpegContentType(picture.ContentType));
+
+    private static DocxFloatingDrawing? ReadLegacyPictureCaptionFrame(XElement source, DocxParagraph paragraph,
+        XElement frame, XElement? border, CancellationToken token)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if (border is not null || paragraph is not { Images: [var picture], DrawingOwners.Count: 0,
+                Shading: null, FieldReferences.Count: 0, Hyperlinks.Count: 0, InlineReferences.Count: 0,
+                KeepRules.KeepLines: not true, SpacingBeforePoints: 0d, SpacingAfterPoints: 0d,
+                InlineContent: [DocxInlinePicture, DocxInlineText, ..] } ||
+            !IsPlainLegacyFramePicture(picture) ||
+            ReadToken(frame, "hAnchor") != "margin" || ReadLegacyFrameVerticalReference(frame) != "text" ||
+            ReadToken(frame, "wrap") != "around" || ReadToken(frame, "xAlign") is not null ||
+            ReadToken(frame, "hRule") is not (null or "auto") ||
+            ReadFrameTwips(frame, "w") is not > 0 ||
+            ReadFrameTwips(frame, "x") is not (null or 0) || ReadFrameTwips(frame, "y") is not (null or 0) ||
+            ReadFrameTwips(frame, "hSpace") is not (null or 0) || ReadFrameTwips(frame, "vSpace") is not (null or 0))
+            return null;
+
+        XElement? drawing = source.Elements(w + "r").FirstOrDefault()?.Element(w + "drawing");
+        if (drawing?.Elements().Take(2).ToArray() is not [var inline] ||
+            inline.Name != WordprocessingDrawingNamespace + "inline" ||
+            !HasOnlyParagraphText(source, token, allowTabs: false, inlineDrawing: drawing) ||
+            ReadLegacyParagraphFrame(frame, border, dropCap: null, useImplicitMarginOffset: true) is not { } parsed)
+            return null;
+
+        return parsed with { KeepsLegacyPictureWithCaption = true };
     }
 
     private static bool MatchesDropCapOwner(PendingLegacyParagraphFrame cap, DocxParagraph owner) =>
@@ -200,7 +239,7 @@ internal sealed partial class DocxReader
 
     private static bool HasOnlyParagraphText(XElement source, CancellationToken token, bool allowTabs = true,
         bool allowSmartTags = false, bool allowLineBreaks = false, bool ignoreHardBreaks = false,
-        bool allowNonPrintingMarkers = false)
+        bool allowNonPrintingMarkers = false, XElement? inlineDrawing = null)
     {
         XNamespace w = WordprocessingNamespace;
         foreach (XElement child in source.Elements())
@@ -235,6 +274,7 @@ internal sealed partial class DocxReader
             foreach (XElement runChild in run.Elements())
             {
                 token.ThrowIfCancellationRequested();
+                if (ReferenceEquals(runChild, inlineDrawing)) continue;
                 if (runChild.Name == w + "rPr" && runChild.Element(w + "rPrChange") is null) continue;
                 if (ignoreHardBreaks && runChild.Name == w + "br" && IsPageOrColumnBreak(runChild)) continue;
                 if (runChild.Name != w + "t" && (!allowTabs || runChild.Name != w + "tab") &&
@@ -349,7 +389,7 @@ internal sealed partial class DocxReader
     }
 
     private static DocxFloatingDrawing? ReadLegacyParagraphFrame(XElement frame, XElement? border,
-        (int HeightTwips, double BaselineOffset)? dropCap)
+        (int HeightTwips, double BaselineOffset)? dropCap, bool useImplicitMarginOffset = false)
     {
         // Fixed heights use the authored viewport, with the same ink and
         // page-ownership checks as measured frames.
@@ -398,7 +438,7 @@ internal sealed partial class DocxReader
                 (!automaticMarginFrame && heightRule != "exact") || wrap != "around" || y is not >= 0) ||
             wrap is not ("around" or "notBeside") ||
             align is not (null or "left" or "center" or "right" or "inside" or "outside") ||
-            !columnFrame && align is null && x is null ||
+            !columnFrame && !useImplicitMarginOffset && align is null && x is null ||
             frame.Attribute(WordprocessingNamespace + "x") is not null && x is null ||
             frame.Attribute(WordprocessingNamespace + "y") is not null && y is null ||
             frame.Attribute(WordprocessingNamespace + "hSpace") is not null && hSpace is not >= 0 ||
@@ -418,7 +458,7 @@ internal sealed partial class DocxReader
             LayoutInCellValue: null, AllowOverlapValue: null,
             ExtentCxValue: extent?.ToString(CultureInfo.InvariantCulture), ExtentCyValue: fixedHeight,
             HorizontalRelativeFromValue: columnFrame ? "column" : horizontalReference, HorizontalAlignValue: align,
-            HorizontalOffsetValue: columnFrame ? "0" : x is int offset ? ToOffsetEmus(offset) : null,
+            HorizontalOffsetValue: columnFrame || useImplicitMarginOffset ? "0" : x is int offset ? ToOffsetEmus(offset) : null,
             VerticalRelativeFromValue: verticalReference == "text" ? "paragraph" : verticalReference,
             VerticalAlignValue: null, VerticalOffsetValue: ToOffsetEmus(y ?? 0),
             WrapKind: wrap == "around" ? DocxFloatingWrapKind.Square : DocxFloatingWrapKind.TopAndBottom,
