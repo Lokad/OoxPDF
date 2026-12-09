@@ -43,6 +43,9 @@ internal sealed partial class DocxRenderer
                 }
                 if (text.ParagraphBoxBorderFrame is { } box && source.IsolatedBoxBorder is { } boxBorder)
                     RenderIsolatedBoxBorder(box, text, boxBorder);
+                if (source.LeftBorder is { } left)
+                    RenderParagraphBorder(graphics, markupContext, text.ParagraphLeftBorderFrame, text, left,
+                        DocxTableBorderOrientation.Vertical);
             }
             if (item.ParagraphShadingFrame is not { } frame || ParagraphPaintSource(item)?.Shading is not { } shading)
                 continue;
@@ -138,7 +141,8 @@ internal sealed partial class DocxRenderer
     }
 
     private static void RenderParagraphBorder(PdfGraphicsBuilder graphics, DocxMarkupContext markupContext,
-        DocxParagraphPaintFrame? frame, DocxTextLineLayout text, DocxParagraphBorder border)
+        DocxParagraphPaintFrame? frame, DocxTextLineLayout text, DocxParagraphBorder border,
+        DocxTableBorderOrientation orientation = DocxTableBorderOrientation.Horizontal)
     {
         if (frame is not { } edge) return;
         var color = ReadColor(border.Edge.Color);
@@ -147,10 +151,10 @@ internal sealed partial class DocxRenderer
         double y = text.BaselineY + edge.BaselineInset - edge.Height - ResolveTextEmissionBaselineOffset(markupContext);
         if (DocxTableBorderGeometry.ResolveParagraphCompoundBands(border.Edge) is { } bands)
             RenderCompoundTableBorderStrip(graphics, x, y, edge.Width, edge.Height,
-                DocxTableBorderOrientation.Horizontal, bands.Center is double center
+                orientation, bands.Center is double center
                     ? [bands.Bottom, center, bands.Top] : [bands.Bottom, bands.Top], bands.Gap);
         else
             RenderTableBorderStrip(graphics, border.Edge, x, y, edge.Width, edge.Height,
-                DocxTableBorderOrientation.Horizontal);
+                orientation);
     }
 }

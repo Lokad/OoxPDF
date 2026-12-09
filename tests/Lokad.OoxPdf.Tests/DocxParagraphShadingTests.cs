@@ -85,6 +85,62 @@ internal static partial class DocxParagraphShadingTests
         }
     }
 
+    public static void DocxStandaloneLeftBorderFollowsPlacedExactLinesIncludingBlank()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var baseline = Render(null);
+            var integer = Render("4");
+            var fractional = Render("4.25");
+            var fullSlots = ReadRectangles(integer.Content).Where(rect => rect.Color == "552233").ToArray();
+            var fractionalSlots = ReadRectangles(fractional.Content).Where(rect => rect.Color == "552233").ToArray();
+            TestAssert.Equal(3, fullSlots.Length);
+            TestAssert.Equal(3, fractionalSlots.Length);
+            var originalText = PortableRenderingTests.ReadPaintedSourceLabels(baseline, ["OPEN", "LAST", "FOLLOWER"]);
+            for (int i = 0; i < fullSlots.Length; i++)
+            {
+                var band = fullSlots[i];
+                TestAssert.Equal(1.44d, band.Width);
+                TestAssert.Equal(12d, band.Height);
+                TestAssert.True(Math.Abs(band.Y + band.Height - (originalText[0][0].Origin.Y + 9.6d - i * 12d)) < .002d,
+                    "Each strip follows its placed line box, including the blank middle line.");
+                TestAssert.True(Math.Abs(band.X - fractionalSlots[i].X - .25d) < .001d,
+                    "The authored gap moves only the painted side edge.");
+            }
+            foreach (var page in new[] { integer, fractional })
+            {
+                var text = PortableRenderingTests.ReadPaintedSourceLabels(page, ["OPEN", "LAST", "FOLLOWER"]);
+                for (int i = 0; i < text.Count; i++)
+                    TestAssert.Equal(originalText[i][0].Origin, text[i][0].Origin);
+            }
+            TestAssert.True(!ReadRectangles(Render("-1").Content).Any(rect => rect.Color == "552233"),
+                "A negative gap retains the existing fallback.");
+
+            PdfPage Render(string? gap)
+            {
+                var document = DocxInlineCompositionTests.ReadMutation("docx-tables", mode, false, false, (xml, w, _) =>
+                {
+                    var body = xml.Root!.Element(w + "body")!;
+                    body.Elements().Where(e => e.Name != w + "sectPr").Remove();
+                    body.AddFirst(new XElement(w + "p",
+                            new XElement(w + "pPr",
+                                gap is null ? null : new XElement(w + "pBdr", new XElement(w + "left",
+                                    new XAttribute(w + "val", "single"), new XAttribute(w + "sz", 12),
+                                    new XAttribute(w + "space", gap), new XAttribute(w + "color", "552233"))),
+                                new XElement(w + "spacing", new XAttribute(w + "line", 240),
+                                    new XAttribute(w + "lineRule", "exact"))),
+                            new XElement(w + "r", new XElement(w + "t", "OPEN"), new XElement(w + "br"),
+                                new XElement(w + "br"), new XElement(w + "t", "LAST"))),
+                        new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", "FOLLOWER"))));
+                });
+                return new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
+                        mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                            OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+                    .RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+    }
+
     public static void DocxEquivalentExactParagraphBordersShareAFittingGroup()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

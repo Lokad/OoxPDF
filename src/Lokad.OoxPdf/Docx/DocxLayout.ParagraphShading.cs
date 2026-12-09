@@ -84,6 +84,15 @@ internal sealed partial class DocxLayoutEngine
         CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX,
             lineBottomFromBaseline - border.SpacePoints, DocxTableBorderGeometry.ResolveParagraphVisibleWidth(border.Edge), 1d);
 
+    private static DocxParagraphPaintFrame CreateParagraphLeftBorderFrame(DocxParagraph paragraph,
+        DocxParagraphBorder border, double frameX, double frameWidth, double lineX,
+        double baselineInset, double lineHeight)
+    {
+        var frame = CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX, baselineInset, lineHeight, 1d);
+        double band = DocxTableBorderGeometry.ResolveParagraphVisibleWidth(border.Edge);
+        return frame with { OffsetX = frame.OffsetX - border.SpacePoints - band, Width = band };
+    }
+
     private static DocxParagraphPaintFrame CreateParagraphBoxBorderFrame(DocxParagraph paragraph,
         DocxParagraphBorder border, double frameX, double frameWidth, double lineX,
         double baselineInset, double lineHeight)

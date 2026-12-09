@@ -36,6 +36,7 @@ internal sealed record DocxParagraph(
     public bool HasParagraphBorders { get; init; }
     public DocxParagraphBorder? TextBoxTopBorder { get; init; }
     public DocxParagraphBorder? BottomBorder { get; init; }
+    public DocxParagraphBorder? LeftBorder { get; init; }
     public DocxParagraphBorder? UniformHorizontalBorders { get; init; }
     public DocxParagraphBorder? IsolatedBoxBorder { get; init; }
     public DocxParagraphIndent Indent { get; init; } = DocxParagraphIndent.Empty;

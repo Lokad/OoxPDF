@@ -510,6 +510,8 @@ internal sealed partial class DocxReader
                 ? ReadIsolatedParagraphEdge(paragraphProperties, "top", styles.RunThemeColors) : null,
             BottomBorder = bodyBorder || headerBorder
                 ? ReadIsolatedParagraphEdge(paragraphProperties, "bottom", styles.RunThemeColors) : null,
+            LeftBorder = bodyBorder && ReadIsolatedParagraphEdge(paragraphProperties, "left", styles.RunThemeColors,
+                allowFractionalSpace: true) is { Edge.Value: "single" } leftBorder ? leftBorder : null,
             UniformHorizontalBorders = bodyBorder ? ReadUniformHorizontalParagraphBorders(paragraphProperties, styles.RunThemeColors) : null,
             IsolatedBoxBorder = bodyBorder ? ReadDoubleParagraphBox(paragraphProperties, styles.RunThemeColors) : null,
             Indent = indent,
@@ -2793,14 +2795,14 @@ internal sealed partial class DocxReader
     }
 
     private static DocxParagraphBorder? ReadIsolatedParagraphEdge(XElement? properties, string side,
-        IReadOnlyDictionary<string, string>? themeColors)
+        IReadOnlyDictionary<string, string>? themeColors, bool allowFractionalSpace = false)
     {
         XNamespace w = WordprocessingNamespace;
         if (properties?.Element(w + "framePr") is not null ||
             properties?.Element(w + "pBdr") is not { } borders ||
             borders.Element(w + side) is not { } edge || borders.Elements().Any(child => child != edge))
             return null;
-        return ReadParagraphBorder(edge, themeColors);
+        return ReadParagraphBorder(edge, themeColors, allowFractionalSpace: allowFractionalSpace);
     }
 
     private static DocxParagraphBorder? ReadUniformHorizontalParagraphBorders(XElement? properties,
@@ -2846,7 +2848,7 @@ internal sealed partial class DocxReader
         left.Attributes().All(attribute => attribute.Name == except || (string?)right.Attribute(attribute.Name) == attribute.Value);
 
     private static DocxParagraphBorder? ReadParagraphBorder(XElement element,
-        IReadOnlyDictionary<string, string>? themeColors, bool grouped = false)
+        IReadOnlyDictionary<string, string>? themeColors, bool grouped = false, bool allowFractionalSpace = false)
     {
         XNamespace w = WordprocessingNamespace;
         if (element.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
@@ -2861,12 +2863,16 @@ internal sealed partial class DocxReader
             !int.TryParse(edge.SizeValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out int eighths) || eighths is < 2 or > 96)
             return null;
         string? rawSpace = (string?)element.Attribute(w + "space");
-        int space = 0;
+        decimal space = 0m;
+        // An isolated side rule can retain a fractional authored gap as a
+        // distance without changing the amount of space reserved for text.
+        NumberStyles spaceSyntax = NumberStyles.Integer |
+            (allowFractionalSpace ? NumberStyles.AllowDecimalPoint : NumberStyles.None);
         if (rawSpace is not null &&
-            (!int.TryParse(rawSpace, NumberStyles.Integer, CultureInfo.InvariantCulture, out space) || space is < 0 or > 31))
+            (!decimal.TryParse(rawSpace, spaceSyntax, CultureInfo.InvariantCulture, out space) || space is < 0m or > 31m))
             return null;
         if (edge.Value == "double") edge = edge with { UseDoubleBandWidth = true };
-        return new(edge, space);
+        return new(edge, (double)space);
     }
 
     private static string ReadRunText(XElement run, CancellationToken token)

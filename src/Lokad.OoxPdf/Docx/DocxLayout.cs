@@ -4169,6 +4169,13 @@ internal sealed partial class DocxLayoutEngine
                 midLinePlan = CreateMidLinePlan(paragraph, textSpans, lines, paragraphWidth, continuationParagraphWidth, DocxLineMetrics.ResolveBodyBaselineOffset(paragraphFontSize, baselineLineHeight, IsExactLineSpacing(effective)), paragraphSpacingScale, textMeasurer);
                 double? typographicBaselineInset = lineHeightProfile.Source == DocxLineHeightSource.BodySingleLineAuto
                     ? DocxLineMetrics.ResolveUniformBodyTypographicBaselineInset(paragraph, paragraphFontSize, textMeasurer) : null;
+                var leftBorder = paragraph.LeftBorder is { } sideBorder && paragraphSpacingScale == 1d &&
+                    DocxPlainBodyFrame.HasPlainTextContent(paragraph, requireSimpleScript: false) &&
+                    !HasMatchingLeftBorder(elementIndex - 1) && !HasMatchingLeftBorder(elementIndex + 1)
+                    ? sideBorder : null;
+                bool HasMatchingLeftBorder(int neighbor) => neighbor >= 0 && neighbor < document.BodyElements.Count &&
+                    document.BodyElements[neighbor] is DocxParagraphElement other &&
+                    other.Paragraph.LeftBorder == paragraph.LeftBorder;
                 double ResolveWrappedAdvance(DocxWrappedTextLine line) => scalesExactBodyAdvance ? lineHeight :
                     ResolveBodyGridAdvance(ResolveWrappedBodyLineProfile(paragraph, lineHeightProfile, paragraphFontSize,
                         line, textMeasurer, useLineMetrics).Profile.LineHeight, bodyGridPitch);
@@ -4685,6 +4692,10 @@ internal sealed partial class DocxLayoutEngine
                         ParagraphBottomBorderFrame = bottomBorder is null ? null : CreateParagraphBottomBorderFrame(
                             paragraph, bottomBorder, lineFrame.X, lineFrame.Width, lineShape.X,
                             baselineOffset - lineAdvance - extraBelow),
+                        ParagraphLeftBorderFrame = leftBorder is null || wrapBands is not null ||
+                            lineProfile.Source != DocxLineHeightSource.ExactLineSpacing
+                            ? null : CreateParagraphLeftBorderFrame(paragraph, leftBorder, lineFrame.X, lineFrame.Width,
+                                lineShape.X, baselineOffset, lineAdvance),
                         ParagraphBoxBorderFrame = paintedBoxBorder is null ? null : CreateParagraphBoxBorderFrame(
                             paragraph, paintedBoxBorder, lineFrame.X, lineFrame.Width, lineShape.X, baselineOffset, lineAdvance),
                         ClosesParagraphBoxBorderGroup = groupedBorder is { EnclosesGroup: true } &&
