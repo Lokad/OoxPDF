@@ -140,7 +140,8 @@ internal sealed partial class DocxLayoutEngine
                 if ((terminalFootnoteBand || keepFirstColumn) && !FitsLineAdvance(MeasureDrawableTextSpansForLayout(lines[line].Spans, size,
                         measurer, lines[line].TabStopsOverride ?? tabs, defaultTabStop, page),
                     Math.Max(1d, width - (line == 0 ? left : continuation) - right))) return null;
-                double advance = ResolveWrappedBodyLineProfile(paragraph, profile, size, lines[line], measurer, useLineMetrics).Profile.LineHeight;
+                double advance = ResolveBodyGridAdvance(ResolveWrappedBodyLineProfile(paragraph, profile, size, lines[line],
+                    measurer, useLineMetrics).Profile.LineHeight, paragraph.CharacterGridLinePitch);
                 if (!double.IsFinite(advance) || advance <= 0d) return null;
                 depth += advance;
                 lineDepth += advance;

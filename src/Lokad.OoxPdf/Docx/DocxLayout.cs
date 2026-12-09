@@ -3489,6 +3489,9 @@ internal sealed partial class DocxLayoutEngine
                 DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) && DocxPlainBodyFrame.HasPlainTextContent(paragraph) &&
                 paragraph.InlineReferences.Count == 0 && !paragraph.HasStyleSeparator && keepRules.KeepLines != true &&
                 keepRules.KeepNext != true && elementIndex > keepChainEndIndex ? pitch : null;
+            if (paragraphSpacingScale == 1d)
+                bodyGridPitch ??= paragraph.CharacterGridLinePitch;
+
             bool scalesMinimumBodyAdvance = UsesPrintedBodyFrame() && unscaledTextMeasurer is IDocxLineMetricsProvider &&
                 DocxMinimumBodyLineLeading.HasSupportedPrintedSource(paragraph, cancellationToken);
             DocxLineHeightProfile lineHeightProfile = ResolveLineHeightProfile(paragraph, paragraphFontSize, textMeasurer,

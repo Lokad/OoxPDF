@@ -378,11 +378,14 @@ internal static class DocxTextSpacingTests
         });
         using var package = OoxPackage.Open(input, default);
         var document = new DocxReader().Read(package, _ => { }, default, OoxPdfDocxMarkupMode.Final);
-        var pages = new DocxRenderer(new PortableRenderingTests.PinnedResolver(),
-            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
-            .RenderPagesAsync(document, _ => { }, default).ToBlockingEnumerable().ToArray();
+        var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var pages = renderer.RenderPagesAsync(document, _ => { }, default).ToBlockingEnumerable().ToArray();
 
         TestAssert.Equal(3, pages.Length);
+        var gridLines = renderer.InspectLayout(document).Pages[1].Items.Where(item => item.SourceLineIndex is not null).Take(2).ToArray();
+        TestAssert.Equal(2, gridLines.Length);
+        TestAssert.True(gridLines.All(line => line.LineHeightPoints == 16d), "Each grid line should occupy one 16 pt slot.");
         foreach (var (pageIndex, text, x) in new[]
         {
             (0, "Opening", 96f), (0, "Following", 72f), (1, "Grid", 89f),
@@ -392,11 +395,8 @@ internal static class DocxTextSpacingTests
             TestAssert.Equal(x, PortableRenderingTests.ReadPaintedSourceLabel(pages[pageIndex], text)[0].Origin.X);
         }
 
-        var opening = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "Grid");
-        var continuation = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "Continuation");
         var tracked = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "TrackOn");
         var untracked = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "TrackOff");
-        TestAssert.Equal(16f, opening[0].Origin.Y - continuation[0].Origin.Y);
         double trackedAdvance = tracked[1].Origin.X - tracked[0].Origin.X;
         double untrackedAdvance = untracked[1].Origin.X - untracked[0].Origin.X;
         TestAssert.True(Math.Abs(untrackedAdvance - trackedAdvance - 0.5d) < .004d,

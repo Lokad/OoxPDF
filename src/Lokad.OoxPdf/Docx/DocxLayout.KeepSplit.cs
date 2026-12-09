@@ -92,7 +92,7 @@ internal sealed partial class DocxLayoutEngine
             autoLineHeight = (relatedBase + relatedExtra) * effectiveLineSpacingFactor;
         }
         return new DocxLineHeightProfile(
-            ResolveBodyGridAdvance(autoLineHeight, paragraph.CharacterGridLinePitch),
+            autoLineHeight,
             singleLineHeight,
             listLabelSingleLineHeight,
             bodyWindowsLineHeight,
@@ -339,11 +339,7 @@ internal sealed partial class DocxLayoutEngine
 
         double height = naturalHeight * factor;
         return double.IsFinite(height) && height > profile.LineHeight
-            ? profile with
-            {
-                LineHeight = ResolveBodyGridAdvance(height, paragraph.CharacterGridLinePitch),
-                SingleLineHeight = Math.Max(profile.SingleLineHeight ?? 0d, naturalHeight)
-            }
+            ? profile with { LineHeight = height, SingleLineHeight = Math.Max(profile.SingleLineHeight ?? 0d, naturalHeight) }
             : profile;
     }
 
@@ -779,8 +775,9 @@ internal sealed partial class DocxLayoutEngine
         double minimumScale = scaleMinimumBodyAdvances && DocxMinimumBodyLineLeading.HasSupportedPrintedSource(paragraph, cancellationToken)
             ? fixedScale : 1d;
         DocxLineHeightProfile profile = ResolveLineHeightProfile(paragraph, fontSize, textMeasurer, minimumScale: minimumScale);
+        double? bodyGridPitch = fixedScale == 1d ? paragraph.CharacterGridLinePitch : null;
         double lineHeight = scaleExactBodyAdvances && ShouldScaleExactBodyAdvance(paragraph, profile, fontSize)
-            ? profile.LineHeight * fixedScale : profile.LineHeight;
+            ? profile.LineHeight * fixedScale : ResolveBodyGridAdvance(profile.LineHeight, bodyGridPitch);
         IReadOnlyList<DocxTextSpan> textSpans = CreateTextSpans(paragraph.Runs, pageNumber, pageCount);
         DocxMidLinePlan? imagePlan = null;
         if (textSpans.Count != 0)
@@ -835,7 +832,8 @@ internal sealed partial class DocxLayoutEngine
                     }
                 }
                 height += profile.Source == DocxLineHeightSource.BodySingleLineAuto
-                    ? ResolveWrappedBodyLineProfile(paragraph, profile, fontSize, lines[index], textMeasurer, useLineMetrics).Profile.LineHeight
+                    ? ResolveBodyGridAdvance(ResolveWrappedBodyLineProfile(paragraph, profile, fontSize, lines[index],
+                        textMeasurer, useLineMetrics).Profile.LineHeight, bodyGridPitch)
                     : lineHeight;
                 height += (imagePlan?.ShiftAboveHeights[index] ?? 0d) + (imagePlan?.ExtraBelow(index) ?? 0d);
             }
