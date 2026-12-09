@@ -187,6 +187,38 @@ internal static class DocxSectionNavigationTests
                 TestAssert.Equal(pageTop.ColumnFrames[1].X, fullHeightRight.X);
                 TestAssert.Equal(fullHeightLeft.BaselineY, fullHeightRight.BaselineY);
             }
+
+            var terminalText = Enumerable.Range(1, 25).Select(index => $"Terminal line {index:00}").ToArray();
+            using var terminal = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/document.xml"] = new XElement(W + "document", new XElement(W + "body",
+                    Lines(["Opening 1", "Opening 2", "Opening 3"], after: 240, section: Section("nextPage", columns: false)),
+                    terminalText.Select(text => Lines([text])),
+                    Section("continuous", columns: true))).ToString(SaveOptions.DisableFormatting),
+            });
+            var terminalLayout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(DocxTests.ReadDocx(terminal, mode), new DocxTests.FamilyWidthTextMeasurer(), default);
+
+            TestAssert.Equal(2, terminalLayout.Pages.Count);
+            var firstSheet = terminalLayout.Pages[0];
+            var terminalBand = firstSheet.ContinuousColumnBands.Single();
+            var firstTerminalLine = Find(firstSheet, terminalText[0]);
+            TestAssert.True(firstTerminalLine.BaselineY < Find(firstSheet, "Opening 3").BaselineY,
+                "The terminal band begins below the preceding section on the same sheet.");
+            TestAssert.Equal(terminalBand.Columns[0].X, firstTerminalLine.X);
+            TestAssert.True(firstSheet.Items.OfType<DocxTextLineLayout>().Any(line =>
+                line.X == terminalBand.Columns[1].X && line.Text.StartsWith("Terminal line ", StringComparison.Ordinal)),
+                "The terminal text continues in the second live column before opening another sheet.");
+            var nextSheet = terminalLayout.Pages[1];
+            TestAssert.Equal(0, nextSheet.ContinuousColumnBands.Count);
+            TestAssert.Equal(nextSheet.ColumnFrames[0].X, Find(nextSheet, terminalText[^1]).X);
+            var placedTerminalText = terminalLayout.Pages.SelectMany(sheet => sheet.Items)
+                .OfType<DocxTextLineLayout>().Select(line => line.Text.TrimEnd())
+                .Where(text => text.StartsWith("Terminal line ", StringComparison.Ordinal));
+            TestAssert.True(terminalText.SequenceEqual(placedTerminalText),
+                "Each terminal line is present exactly once and stays in source order.");
         }
 
         static DocxTextLineLayout Find(DocxLayoutPage page, string text) =>

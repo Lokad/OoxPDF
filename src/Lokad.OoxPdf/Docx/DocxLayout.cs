@@ -2192,19 +2192,28 @@ internal sealed partial class DocxLayoutEngine
         bool CanStartSequentialColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex)
         {
             if (incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width ||
-                ResolveBodyWrapBands() is not null ||
-                FindContinuousColumnEnd(firstSourceBlockIndex, beforeNextPage: true) is not { ExplicitBreak: null } closing ||
-                closing.End == firstSourceBlockIndex)
+                ResolveBodyWrapBands() is not null || firstSourceBlockIndex >= document.BodyElements.Count)
                 return false;
 
-            // A next-page section starts after ordinary column overflow. Keep
-            // the current sheet owner and use the incoming columns for its text.
-            for (int index = firstSourceBlockIndex; index < closing.End; index++)
+            // Terminal text and text before a next-page section can use the
+            // current sheet's remaining depth, then continue on fresh columns.
+            for (int index = firstSourceBlockIndex; index < document.BodyElements.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!IsMeasuredColumnParagraph(document.BodyElements[index], allowKeeps: true)) return false;
+                var block = document.BodyElements[index];
+                if (block is DocxSectionBreakElement { Revisions.Count: 0 })
+                    return index > firstSourceBlockIndex && ResolveFollowingSectionSettings(index) is
+                        { SectionProperties.BreakTypeValue: null or "nextPage" };
+                if (!IsMeasuredColumnParagraph(block, allowKeeps: true)) return false;
             }
-            return true;
+            // A shorter terminal section can require balancing on this sheet.
+            // Stream only when the line boxes alone exceed both live columns.
+            if (textMeasurer is null) return false;
+            _ = MeasureBalancedColumnPlan(document.BodyElements, firstSourceBlockIndex, document.BodyElements.Count,
+                left.Width, cursorY - pendingSpacingAfter - CurrentParagraphFrameBottom(), textMeasurer,
+                defaultTabStopPoints, CurrentPageNumber(), document.Settings.CompatibilityMode == 15,
+                cancellationToken, null, out bool exceedsCapacity);
+            return exceedsCapacity;
         }
 
         bool ContinuousOpeningCannotFit(int firstBlock)
