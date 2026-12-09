@@ -543,23 +543,10 @@ internal sealed partial class DocxReader
             ReadAnchorReferenceToken(anchor.Element(wp + "positionH")) == "column" &&
             payload?.Element(WordprocessingShapeNamespace + "wsp")?.Element(WordprocessingShapeNamespace + "txbx") is not null;
 
-        bool IsAtParagraphBoundary(bool opening)
-        {
-            for (XElement item = run; item != paragraph; item = item.Parent!)
-            {
-                token.ThrowIfCancellationRequested();
-                XElement owner = item.Parent!;
-                var siblings = opening ? item.ElementsBeforeSelf() : item.ElementsAfterSelf();
-                foreach (XElement sibling in siblings)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (opening && owner == paragraph && sibling.Name == w + "pPr") continue;
-                    if (DocxSourceXml.IsStoredChild(owner, sibling, inlineSdtBoundaries: true) &&
-                        !IsTransparentDrawingBoundaryMarker(sibling)) return false;
-                }
-            }
-            return true;
-        }
+        bool IsAtParagraphBoundary(bool opening) =>
+            DocxSourceXml.EnumerateAdjacentStoredContent(run, paragraph, token, previous: opening, inlineSdtBoundaries: true)
+                .All(child => (opening && child.Parent == paragraph && child.Name == w + "pPr") ||
+                    IsTransparentDrawingBoundaryMarker(child));
     }
 
     private static bool IsTransparentDrawingBoundaryMarker(XElement element) =>
@@ -830,8 +817,9 @@ internal sealed partial class DocxReader
         bool inlineSdtBoundaries = true)
     {
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
-        foreach (XElement run in StoredOpeningItems(paragraph))
+        foreach (XElement run in DocxSourceXml.EnumerateStoredInlineContent(paragraph, token, inlineSdtBoundaries))
         {
+            if ((run.Parent == paragraph && run.Name == w + "pPr") || IsTransparentDrawingBoundaryMarker(run)) continue;
             if (run.Name != w + "r") yield break;
 
             bool hasPayload = false;
@@ -845,20 +833,6 @@ internal sealed partial class DocxReader
                 yield return anchor;
             }
             if (!hasPayload) yield break;
-        }
-
-        IEnumerable<XElement> StoredOpeningItems(XElement owner)
-        {
-            foreach (XElement child in DocxSourceXml.StoredChildren(owner, inlineSdtBoundaries))
-            {
-                token.ThrowIfCancellationRequested();
-                if ((owner == paragraph && child.Name == w + "pPr") || IsTransparentDrawingBoundaryMarker(child)) continue;
-                if (DocxSourceXml.IsTransparentInlineContainer(child))
-                {
-                    foreach (XElement item in StoredOpeningItems(child)) yield return item;
-                }
-                else yield return child;
-            }
         }
     }
 

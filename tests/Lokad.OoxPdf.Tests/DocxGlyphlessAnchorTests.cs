@@ -1380,6 +1380,18 @@ internal static class DocxGlyphlessAnchorTests
                     "An editing range preserves painted owner lines and picture placement on both pages.");
                 TestAssert.Equal(expected[1].Annotations.Single(), edited[1].Annotations.Single());
                 TestAssert.Equal(0, edited[0].Annotations.Count);
+
+                var storedStart = new XElement(w + "sdt", new XElement(w + "sdtContent", start));
+                var storedEnd = new XElement(w + "customXml", new XAttribute(w + "element", "Proofing"), end);
+                drawingRun.AddBeforeSelf(storedStart);
+                drawingRun.AddAfterSelf(storedEnd);
+                var storedRange = Paint(prefix);
+                storedStart.Remove();
+                storedEnd.Remove();
+                TestAssert.True(expected.Select(page => page.Content).SequenceEqual(storedRange.Select(page => page.Content)),
+                    "Stored editing boundaries preserve painted owner lines and picture placement on both pages.");
+                TestAssert.Equal(expected[1].Annotations.Single(), storedRange[1].Annotations.Single());
+                TestAssert.Equal(0, storedRange[0].Annotations.Count);
             }
 
             void CheckStoredContainers(PdfPage[] expected)

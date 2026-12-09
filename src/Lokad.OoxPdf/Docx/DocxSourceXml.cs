@@ -178,9 +178,9 @@ internal static class DocxSourceXml
     }
 
     public static IEnumerable<XElement> EnumerateAdjacentStoredContent(XElement start, XElement scope,
-        CancellationToken token, bool inlineContent = true, bool previous = false)
+        CancellationToken token, bool inlineContent = true, bool previous = false, bool inlineSdtBoundaries = false)
     {
-        return EnumerateStoredPayload(AdjacentElements(), token, inlineContent, previous);
+        return EnumerateStoredPayload(AdjacentElements(), token, inlineContent, previous, inlineSdtBoundaries);
 
         // Walk through stored payload in the requested direction without
         // skipping authored elements that may delimit an adjacent range.
@@ -193,15 +193,17 @@ internal static class DocxSourceXml
                     node is not null; node = previous ? node.PreviousNode : node.NextNode)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (node is XElement sibling && IsStoredChild(position.Parent!, sibling))
+                    if (node is XElement sibling && IsStoredChild(position.Parent!, sibling, inlineSdtBoundaries))
                         yield return sibling;
                 }
             }
         }
     }
 
-    public static IEnumerable<XElement> EnumerateStoredInlineContent(XElement paragraph, CancellationToken token) =>
-        EnumerateStoredPayload(paragraph.Elements(), token, inlineContent: true, previous: false, inlineSdtBoundaries: true);
+    public static IEnumerable<XElement> EnumerateStoredInlineContent(XElement paragraph, CancellationToken token,
+        bool inlineSdtBoundaries = true) =>
+        EnumerateStoredPayload(paragraph.Elements(), token, inlineContent: true, previous: false,
+            inlineSdtBoundaries: inlineSdtBoundaries);
 
     private static IEnumerable<XElement> EnumerateStoredPayload(IEnumerable<XElement> elements, CancellationToken token,
         bool inlineContent, bool previous, bool inlineSdtBoundaries = false)
