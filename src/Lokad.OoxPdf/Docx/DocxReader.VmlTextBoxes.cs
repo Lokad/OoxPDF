@@ -16,9 +16,13 @@ internal sealed partial class DocxReader
         XNamespace w = WordprocessingNamespace;
         if (document.Root?.Element(w + "body") is not { } body) return;
         Dictionary<XElement, (XElement Content, VmlTextBoxFrame Frame)>? candidates = null;
-        foreach (XElement paragraph in body.Elements(w + "p"))
+        foreach (var block in EnumerateRevisionScopedChildren(body.Elements(), markupMode, token, ParagraphFlowBlocks))
         {
             token.ThrowIfCancellationRequested();
+            XElement paragraph = block.Element;
+            if (paragraph.Name != w + "p" ||
+                DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false) != body)
+                continue;
             foreach (XElement run in paragraph.Elements(w + "r"))
             {
                 token.ThrowIfCancellationRequested();

@@ -90,6 +90,16 @@ internal static class DocxVmlTextBoxTests
                     "The picture retains its full inline extent inside the margin-positioned frame.");
             });
 
+            var stored = new XElement(W + "customXml", new XAttribute(W + "element", "frame"),
+                new XElement(W + "sdt", new XElement(W + "sdtPr"), new XElement(W + "sdtContent", new XElement(paragraph))));
+            With(stored, mode, null, document =>
+            {
+                TestAssert.Equal("BODY CAPTION", Normalize(string.Concat(document.Paragraphs.Single().Runs.Select(run => run.Text))));
+                var drawing = document.FloatingDrawings.Single();
+                TestAssert.Equal(0, drawing.LayoutBlockIndex);
+                TestAssert.Equal(3, drawing.TextBoxBodyElements.Count);
+            });
+
             path.SetAttributeValue("textboxrect", "5,5,100,100");
             With(paragraph, mode, null, document =>
             {
