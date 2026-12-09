@@ -113,6 +113,8 @@ internal sealed partial class DocxReader
         double? skippedColumnWidth = null;
         bool sawGapWidth = false;
         IReadOnlyList<double> columns = parts[0].Grid;
+        bool canRefineGrid = !hasJoinedFragments && parts[0].AuthoredGridColumns != 0;
+        bool extendsSavedGrid = false;
         int[][]? gridMappings = null;
         DocxTableSourceRow[][]? joinedRows = null;
         if (hasJoinedFragments)
@@ -189,6 +191,13 @@ internal sealed partial class DocxReader
                         recordContainingCellBookmarkEnd: recordContainingCellBookmarkEnd,
                         authoredGridColumns: part.AuthoredGridColumns)
                     : joinedRows[sourceIndex][partRowIndex];
+                if (canRefineGrid)
+                {
+                    var trailing = rowProperties?.Element(WordprocessingNamespace + "gridAfter");
+                    canRefineGrid = trailing is null ||
+                        ReadNonNegativeIntAttribute(trailing, WordprocessingNamespace + "val") == 0;
+                    extendsSavedGrid |= sourceRow.EndColumn > columns.Count;
+                }
                 if (!hasJoinedFragments && part.HasOnlyUnsizedColumns && (partRowIndex == 0 || recoveredWidths is not null))
                     recoveredWidths = RecoverUnsizedGridRow(sourceRow, rowProperties, part.Grid.Length, recoveredWidths, cancellationToken);
                 if (skippedWidthColumn is { } unsizedColumn)
@@ -523,6 +532,10 @@ internal sealed partial class DocxReader
             }
 
             columns = Enumerable.Repeat(72d, inferredGridColumns).ToArray();
+        }
+        else if (canRefineGrid && extendsSavedGrid && RefineSavedGrid(columns, rows, cancellationToken) is { } refined)
+        {
+            columns = refined;
         }
 
         XElement? position = tableProperties?.Element(WordprocessingNamespace + "tblpPr");

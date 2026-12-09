@@ -256,6 +256,65 @@ internal sealed partial class DocxReader
         return widths;
     }
 
+    private static double[]? RefineSavedGrid(IReadOnlyList<double> saved, IReadOnlyList<DocxTableRow> rows,
+        CancellationToken token)
+    {
+        // A complete row of explicit widths can subdivide the saved tracks.
+        // Every row must corroborate that partition, including its total width.
+        const double tolerance = .001d;
+        DocxTableRow? full = null;
+        foreach (DocxTableRow row in rows)
+        {
+            token.ThrowIfCancellationRequested();
+            if (row.GridBefore != 0 || row.HasHorizontalMerge || row.Revisions.Count != 0)
+                return null;
+            if (row.Cells.Count > saved.Count && row.Cells.Count <= MaxInferredGridColumns &&
+                row.Cells.All(cell => cell.GridSpan == 1) && (full is null || row.Cells.Count > full.Cells.Count))
+                full = row;
+        }
+        if (full is null) return null;
+
+        var widths = new double[full.Cells.Count];
+        var boundaries = new double[widths.Length + 1];
+        for (int i = 0; i < widths.Length; i++)
+        {
+            DocxTableCell cell = full.Cells[i];
+            if (cell.PreferredWidthKind != DocxTableWidthKind.Dxa || cell.PreferredWidthPoints is not (> 0d and double width))
+                return null;
+            widths[i] = width;
+            boundaries[i + 1] = boundaries[i] + width;
+        }
+
+        int boundary = 1;
+        double savedBoundary = 0d;
+        foreach (double width in saved)
+        {
+            savedBoundary += width;
+            while (boundary < boundaries.Length && boundaries[boundary] < savedBoundary - tolerance)
+                boundary++;
+            if (boundary == boundaries.Length || Math.Abs(boundaries[boundary++] - savedBoundary) > tolerance)
+                return null;
+        }
+        if (boundary != boundaries.Length) return null;
+
+        foreach (DocxTableRow row in rows)
+        {
+            token.ThrowIfCancellationRequested();
+            int column = 0;
+            foreach (DocxTableCell cell in row.Cells)
+            {
+                int end = column + cell.GridSpan;
+                if (end > widths.Length || cell.Revisions.Count != 0 || cell.PreferredWidthKind != DocxTableWidthKind.Dxa ||
+                    cell.PreferredWidthPoints is not (> 0d and double width) ||
+                    Math.Abs(boundaries[end] - boundaries[column] - width) > tolerance)
+                    return null;
+                column = end;
+            }
+            if (column != widths.Length) return null;
+        }
+        return widths;
+    }
+
     private static double? ReadUnmergedAbsoluteGridCellWidth((DocxRevisionScopedElement Scope, int Span) cell)
     {
         XNamespace word = WordprocessingNamespace;

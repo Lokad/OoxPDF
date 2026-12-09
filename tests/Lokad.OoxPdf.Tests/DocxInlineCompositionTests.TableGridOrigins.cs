@@ -105,6 +105,45 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxCoarseSavedTableGridRecoversAgreeingTracks()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var refined = Read(mode, [2000, 2400]);
+            var explicitGrid = Read(mode, [2000, 1100, 1300]);
+            TestAssert.True(refined.Tables.Single().ColumnWidthsPoints.SequenceEqual(new[] { 100d, 55d, 65d }),
+                "Agreeing cell partitions split the coarse track without moving the saved seam.");
+            var renderer = MathContentControlRenderer(mode);
+            AssertMathContentControlPages(renderer.RenderPagesAsync(explicitGrid, null, default).ToBlockingEnumerable().ToArray(),
+                renderer.RenderPagesAsync(refined, null, default).ToBlockingEnumerable().ToArray());
+
+            var conflictingSpan = Read(mode, [2000, 2400], spanWidth: 2500);
+            TestAssert.True(conflictingSpan.Tables.Single().ColumnWidthsPoints.SequenceEqual(new[] { 100d, 120d }),
+                "A row requesting more width retains the existing grid.");
+            var conflictingSeam = Read(mode, [1800, 2600]);
+            TestAssert.True(conflictingSeam.Tables.Single().ColumnWidthsPoints.SequenceEqual(new[] { 90d, 130d }),
+                "A cell partition must preserve every saved seam, even when totals agree.");
+        }
+
+        static DocxDocument Read(OoxPdfDocxMarkupMode mode, int[] saved, int spanWidth = 2400) =>
+            ReadMutation("TableGridOrigins/table-signed-indent-auto", mode, false, false, (xml, w, _) =>
+            {
+                XElement table = xml.Descendants(w + "tbl").Single();
+                table.Element(w + "tblGrid")!.ReplaceNodes(saved.Select(width => new XElement(w + "gridCol",
+                    new XAttribute(w + "w", width))));
+                table.Elements(w + "tr").Remove();
+                table.Add(
+                    new XElement(w + "tr", Cell(2000, "Opening"), Cell(spanWidth, "Shared span", 2)),
+                    new XElement(w + "tr", Cell(2000, "Left"), Cell(1100, "Middle"), Cell(1300, "Right")));
+
+                XElement Cell(int width, string text, int span = 1) => new(w + "tc",
+                    new XElement(w + "tcPr",
+                        new XElement(w + "tcW", new XAttribute(w + "type", "dxa"), new XAttribute(w + "w", width)),
+                        span == 1 ? null : new XElement(w + "gridSpan", new XAttribute(w + "val", span))),
+                    new XElement(w + "p", new XElement(w + "r", new XElement(w + "t", text))));
+            });
+    }
+
     public static void DocxAbsentPreferredWidthUnitsUseTwips()
     {
         const string fixture = "TableGridOrigins/table-signed-indent-auto";
