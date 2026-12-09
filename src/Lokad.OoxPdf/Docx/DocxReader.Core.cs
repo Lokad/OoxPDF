@@ -1082,7 +1082,8 @@ internal sealed partial class DocxReader
         XElement? run = drawing?.Parent;
         if (drawing?.Name != w + "drawing" || run?.Name != w + "r" ||
             DocxSourceXml.FindStoredSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
-            paragraph.Parent?.Name != w + "hdr" || BlocksPlainRectangleForBidi(paragraph) ||
+            DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false)?.Name != w + "hdr" ||
+            BlocksPlainRectangleForBidi(paragraph) ||
             IsHiddenDrawingRun(run, styles, paragraph) ||
             OoxBoolean.IsTrue((string?)anchor.Attribute("simplePos")) ||
             anchor.Elements().Where(element => element.Name.Namespace == wp &&

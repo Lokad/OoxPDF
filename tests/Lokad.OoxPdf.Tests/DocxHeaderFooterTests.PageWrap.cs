@@ -29,6 +29,8 @@ internal static partial class DocxHeaderFooterTests
             PdfPage ruleOnly = Render(Rule(behind: false), "");
             PdfPage behind = Render(Rule(behind: true), picture);
             PdfPage ahead = Render(Rule(behind: false), picture);
+            TestAssert.Equal(behind.Content, Render(Rule(behind: true), picture, ownerWrapper: "customXml").Content);
+            TestAssert.Equal(ahead.Content, Render(Rule(behind: false), picture, ownerWrapper: "sdt").Content);
             foreach (string wrapper in new[] { "smartTag", "customXml" })
             {
                 TestAssert.Equal(behind.Content, Render(WrapRule(Rule(behind: true), wrapper), picture).Content);
@@ -67,8 +69,23 @@ internal static partial class DocxHeaderFooterTests
                 "Inherited hidden formatting suppresses the wrapped rule without moving the body label.");
             TestAssert.Equal("/word/header.xml", diagnostics.Single(item => item.Id == unsupported).PartName);
 
-            PdfPage Render(string? rule, string bitmap, bool hideParagraphRuns = false)
+            diagnostics.Clear();
+            var bidiRule = Render(Rule(behind: false), "", ownerWrapper: "sdt", bidi: true);
+            TestAssert.True(!bidiRule.Content.Contains(" m 432 ", StringComparison.Ordinal),
+                "The stored paragraph retains the bidi fallback.");
+            TestAssert.Equal("/word/header.xml", diagnostics.Single(item => item.Id == unsupported).PartName);
+
+            PdfPage Render(string? rule, string bitmap, bool hideParagraphRuns = false, string? ownerWrapper = null, bool bidi = false)
             {
+                string properties = hideParagraphRuns ? "<w:pPr><w:pStyle w:val=\"HiddenRule\"/></w:pPr>" :
+                    bidi ? "<w:pPr><w:bidi/></w:pPr>" : "";
+                string paragraph = $"<w:p>{properties}{rule}{bitmap}</w:p>";
+                string headerContent = ownerWrapper switch
+                {
+                    "sdt" => $"<w:sdt><w:sdtContent>{paragraph}</w:sdtContent></w:sdt>",
+                    "customXml" => $"<w:customXml w:element=\"ruleOwner\">{paragraph}</w:customXml>",
+                    _ => paragraph
+                };
                 string contents = TestFixtures.DocxContentTypes.Replace("</Types>", """
                     <Override PartName="/word/header.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>
                     <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
@@ -96,7 +113,7 @@ internal static partial class DocxHeaderFooterTests
                     ["word/header.xml"] = $"""
                         <w:hdr xmlns:w="{WordprocessingNamespace}" xmlns:wp="{WordprocessingDrawingNamespace}" xmlns:a="{DrawingNamespace}"
                             xmlns:wps="{WordprocessingShapeNamespace}" xmlns:r="{RelationshipsNamespace}" xmlns:pic="{PictureNamespace}">
-                          <w:p>{(hideParagraphRuns ? "<w:pPr><w:pStyle w:val=\"HiddenRule\"/></w:pPr>" : "")}{rule}{bitmap}</w:p></w:hdr>
+                          {headerContent}</w:hdr>
                         """,
                     ["word/styles.xml"] = $"""
                         <w:styles xmlns:w="{WordprocessingNamespace}">
