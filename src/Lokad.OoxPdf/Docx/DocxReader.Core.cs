@@ -881,7 +881,11 @@ internal sealed partial class DocxReader
         if (anchor.Parent is not { } drawing || drawing.Name != w + "drawing" ||
             drawing.Parent is not { } run || run.Name != w + "r") return null;
         var owner = DocxSourceXml.FindInlineSourceOwner(run, token);
-        if (owner?.Name != w + "p" || owner.Parent?.Name != w + (cell ? "tc" : body ? "body" : "hdr") ||
+        if (owner?.Name != w + "p") return null;
+        // Unwrapped rectangles use the measured body block. Stored content wrappers
+        // do not change that owner or add wrapping relationships with other blocks.
+        var container = unwrappedBody ? DocxSourceXml.FindInlineSourceOwner(owner, token) : owner.Parent;
+        if (container?.Name != w + (cell ? "tc" : body ? "body" : "hdr") ||
             !cellBackground && !IsAbsentOrFalseDrawingFlag(anchor.Attribute("behindDoc")) ||
             !IsAbsentOrFalseDrawingFlag(anchor.Attribute("simplePos")) ||
             !IsAbsentOrFalseDrawingFlag(anchor.Element(wp + "docPr")?.Attribute("hidden"))) return null;
