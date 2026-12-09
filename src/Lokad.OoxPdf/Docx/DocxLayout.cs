@@ -2189,8 +2189,9 @@ internal sealed partial class DocxLayoutEngine
                 CanStreamPlainColumnSections(firstSourceBlockIndex, document.BodyElements.Count);
         }
 
-        bool CanStartSequentialColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex)
+        bool CanStartSequentialColumnBand(DocxPageGeometry incoming, int firstSourceBlockIndex, out bool streamsTerminalText)
         {
+            streamsTerminalText = false;
             if (incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width ||
                 ResolveBodyWrapBands() is not null || firstSourceBlockIndex >= document.BodyElements.Count)
                 return false;
@@ -2212,8 +2213,8 @@ internal sealed partial class DocxLayoutEngine
             _ = MeasureBalancedColumnPlan(document.BodyElements, firstSourceBlockIndex, document.BodyElements.Count,
                 left.Width, cursorY - pendingSpacingAfter - CurrentParagraphFrameBottom(), textMeasurer,
                 defaultTabStopPoints, CurrentPageNumber(), document.Settings.CompatibilityMode == 15,
-                cancellationToken, null, out bool exceedsCapacity);
-            return exceedsCapacity;
+                cancellationToken, null, out streamsTerminalText);
+            return streamsTerminalText;
         }
 
         bool ContinuousOpeningCannotFit(int firstBlock)
@@ -2289,6 +2290,10 @@ internal sealed partial class DocxLayoutEngine
 
             return carrier;
         }
+
+        double? FindBareSectionCarrierHeight(DocxSectionBreakElement sectionBreak, int boundaryIndex) =>
+            sectionBreak.HasBareParagraphMark && FindInklessSectionCarrier(boundaryIndex) is
+                { Text: "" or " ", EmitsTerminalParagraphMark: false, LineHeight: double height } ? height : null;
 
         DocxBalancedColumnPlan? PlanTerminalColumnPrefixBeforeKeptBreak(DocxSectionBreakElement sectionBreak,
             DocxPageGeometry incoming, int start, out double? replacesCarrierAt)
@@ -2987,6 +2992,7 @@ internal sealed partial class DocxLayoutEngine
                         DocxPageGeometry nextGeometry = ResolveSectionGeometry(document, following, reserveMarkupMargin,
                             retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
                         bool opensBeforePositionedHeader;
+                        bool streamsTerminalText = false;
                         double? replacesCarrierAt = null;
                         if (!HasMatchingSectionPaperSize(page, nextGeometry))
                         {
@@ -3004,7 +3010,7 @@ internal sealed partial class DocxLayoutEngine
                                 ? (incomingBalance = PlanTerminalFootnoteColumnBand(nextGeometry, elementIndex + 1,
                                     cursorY - pendingSpacingAfter)) is not null
                                 : CanStartTerminalColumnBand(nextGeometry, elementIndex + 1) ||
-                                  (opensSequentialColumnBand = CanStartSequentialColumnBand(nextGeometry, elementIndex + 1)) ||
+                                  (opensSequentialColumnBand = CanStartSequentialColumnBand(nextGeometry, elementIndex + 1, out streamsTerminalText)) ||
                                   (incomingBalance = PlanBalancedColumnBand(nextGeometry, elementIndex + 1, cursorY - pendingSpacingAfter,
                                       out incomingStreamEnd)) is not null || incomingStreamEnd is not null) ||
                             (incomingBalance = PlanHiddenAnchorColumnBand(nextGeometry, elementIndex + 1,
@@ -3016,6 +3022,10 @@ internal sealed partial class DocxLayoutEngine
                         {
                             // The incoming continuous section owns these live
                             // column origins. The preceding section owns the sheet.
+                            // Its bare closing mark can share the incoming line slot.
+                            if (streamsTerminalText && sectionBreak.Revisions.Count == 0 &&
+                                FindBareSectionCarrierHeight(sectionBreak, elementIndex) is double carrierHeight)
+                                replacesCarrierAt = cursorY - pendingSpacingAfter + carrierHeight;
                             double top = replacesCarrierAt ?? (opensBeforePositionedHeader ? cursorY : cursorY - pendingSpacingAfter);
                             if (replacesCarrierAt is not null)
                                 currentItems.RemoveAt(currentItems.Count - 1);
@@ -3092,10 +3102,9 @@ internal sealed partial class DocxLayoutEngine
                                     currentItems.Clear();
                                 }
                                 else if (retainsOpenPageStories && matchingContinuousStoryFrame &&
-                                    sectionBreak.HasBareParagraphMark && paragraphSpacingScale == 1d &&
+                                    paragraphSpacingScale == 1d &&
                                     !usePositionedStaticTables && ResolveBodyWrapBands() is null &&
-                                    FindInklessSectionCarrier(elementIndex) is
-                                        { Text: "" or " ", EmitsTerminalParagraphMark: false, LineHeight: double carrierHeight })
+                                    FindBareSectionCarrierHeight(sectionBreak, elementIndex) is double carrierHeight)
                                 {
                                     // The bare section mark shares the incoming line's slot.
                                     // The outgoing page still owns its existing footer.
