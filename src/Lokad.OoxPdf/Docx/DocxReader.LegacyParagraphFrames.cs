@@ -68,7 +68,7 @@ internal sealed partial class DocxReader
             XNode.DeepEquals(current.Border, border))
         {
             if (!current.Drawing.HasIntrinsicLegacyFrameWidth && !current.Drawing.KeepsLegacyPictureWithCaption &&
-                HasOnlyParagraphText(source, token, allowSmartTags: current.Drawing.IsAutomaticPageLegacyFrame,
+                HasOnlyParagraphText(source.Elements(), token, allowSmartTags: current.Drawing.IsAutomaticPageLegacyFrame,
                 allowLineBreaks: current.Drawing.IsAutomaticMarginLegacySideFrame || current.Drawing.IsColumnRelativeLegacyFrame,
                 ignoreHardBreaks: ignoreHardBreaks))
                 pending = current with { LastParagraph = source, Count = current.Count + 1 };
@@ -85,7 +85,9 @@ internal sealed partial class DocxReader
             (preceding?.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is null ||
              ReferenceEquals(preceding, precedingLegacyPictureFrame) && drawing.IsAutomaticPageLegacyFrame) &&
             (!drawing.HasIntrinsicLegacyFrameWidth || DocxPlainBodyFrame.IsPlainParagraph(paragraph)) &&
-            HasOnlyParagraphText(source, token, allowTabs: !drawing.HasIntrinsicLegacyFrameWidth,
+            HasOnlyParagraphText(drawing.DropCapBaselineOffsetPoints is not null
+                    ? DocxSourceXml.EnumerateStoredInlineContent(source, token) : source.Elements(),
+                token, allowTabs: !drawing.HasIntrinsicLegacyFrameWidth,
                 allowSmartTags: drawing.IsAutomaticPageLegacyFrame,
                 allowLineBreaks: drawing.IsAutomaticMarginLegacySideFrame || drawing.IsColumnRelativeLegacyFrame,
                 ignoreHardBreaks: ignoreHardBreaks,
@@ -124,10 +126,11 @@ internal sealed partial class DocxReader
             ReadFrameTwips(frame, "hSpace") is not (null or 0) || ReadFrameTwips(frame, "vSpace") is not (null or 0))
             return null;
 
-        XElement? drawing = source.Elements(w + "r").FirstOrDefault()?.Element(w + "drawing");
+        var storedContent = DocxSourceXml.EnumerateStoredInlineContent(source, token);
+        XElement? drawing = storedContent.FirstOrDefault(child => child.Name == w + "r")?.Element(w + "drawing");
         if (drawing?.Elements().Take(2).ToArray() is not [var inline] ||
             inline.Name != WordprocessingDrawingNamespace + "inline" ||
-            !HasOnlyParagraphText(source, token, allowTabs: false, allowNonPrintingMarkers: true, inlineDrawing: drawing) ||
+            !HasOnlyParagraphText(storedContent, token, allowTabs: false, allowNonPrintingMarkers: true, inlineDrawing: drawing) ||
             ReadLegacyParagraphFrame(frame, border, dropCap: null, useImplicitMarginOffset: true) is not { } parsed)
             return null;
 
@@ -158,7 +161,7 @@ internal sealed partial class DocxReader
             return null;
 
         XElement? run = null;
-        foreach (XElement child in source.Elements())
+        foreach (XElement child in DocxSourceXml.EnumerateStoredInlineContent(source, token))
         {
             token.ThrowIfCancellationRequested();
             if (child.Name == w + "pPr" || DocxSourceXml.IsNonPrintingMarker(child)) continue;
@@ -204,7 +207,7 @@ internal sealed partial class DocxReader
             var properties = paragraph.Element(w + "pPr");
             if (properties?.Element(w + "framePr") is not { } frame ||
                 HasPaintedOrUnknownFrameBorder(properties.Element(w + "pBdr")) ||
-                !HasOnlyParagraphText(paragraph, token, allowTabs: false) ||
+                !HasOnlyParagraphText(paragraph.Elements(), token, allowTabs: false) ||
                 frame.HasElements || frame.Value.Length != 0 ||
                 frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
                     (attribute.Name.Namespace != w || attribute.Name.LocalName is not ("vAnchor" or "hAnchor" or "x" or "y" or "wrap" or "hSpace"))) ||
@@ -245,12 +248,12 @@ internal sealed partial class DocxReader
         return new(firstFrame, null, source, block, 1, drawing);
     }
 
-    private static bool HasOnlyParagraphText(XElement source, CancellationToken token, bool allowTabs = true,
+    private static bool HasOnlyParagraphText(IEnumerable<XElement> children, CancellationToken token, bool allowTabs = true,
         bool allowSmartTags = false, bool allowLineBreaks = false, bool ignoreHardBreaks = false,
         bool allowNonPrintingMarkers = false, XElement? inlineDrawing = null)
     {
         XNamespace w = WordprocessingNamespace;
-        foreach (XElement child in source.Elements())
+        foreach (XElement child in children)
         {
             token.ThrowIfCancellationRequested();
             if (child.Name == w + "pPr" || allowNonPrintingMarkers && DocxSourceXml.IsNonPrintingMarker(child)) continue;
@@ -380,7 +383,7 @@ internal sealed partial class DocxReader
             ReadFrameTwips(frame, "w") is not int width || width <= 0 ||
             ReadFrameTwips(frame, "x") is not int x || x < 0 ||
             ReadFrameTwips(frame, "y") is not int y || y < 0 ||
-            !HasOnlyParagraphText(paragraph, token, allowTabs: false))
+            !HasOnlyParagraphText(paragraph.Elements(), token, allowTabs: false))
             return null;
 
         string? vertical = ReadToken(frame, "vAnchor");

@@ -486,7 +486,7 @@ internal sealed partial class DocxReader
             : null;
         bool bodyBorder = borderOwner == WordprocessingNamespace + "body";
         bool headerBorder = borderOwner == WordprocessingNamespace + "hdr" &&
-            HasOnlyParagraphText(paragraph, cancellationToken, allowTabs: false);
+            HasOnlyParagraphText(paragraph.Elements(), cancellationToken, allowTabs: false);
 
         var result = new DocxParagraph(
             runs,

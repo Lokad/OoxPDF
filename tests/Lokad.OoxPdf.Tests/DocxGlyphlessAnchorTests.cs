@@ -1707,6 +1707,7 @@ internal static class DocxGlyphlessAnchorTests
         string fitting = Document(18, frame);
         string overflowing = Document(23, frame);
         string proofed = Document(23, frame, proofedCaption: true);
+        string stored = Document(23, frame, proofedCaption: true, storePictureAndCaption: true);
         string oversized = Document(23, frame, pictureHeight: 340);
         string oversizedInline = Document(23, "", pictureHeight: 340);
         var resolver = new PortableRenderingTests.PinnedResolver();
@@ -1718,22 +1719,27 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.True(Render(proofed, resolver, mode, geometry).Select(page => page.Content)
                 .SequenceEqual(overflowingPages.Select(page => page.Content)),
                 "Spelling markers must preserve picture, caption and following text geometry.");
+            TestAssert.True(Render(stored, resolver, mode, geometry).Select(page => page.Content)
+                .SequenceEqual(overflowingPages.Select(page => page.Content)),
+                "A rich-text control retains the order, frame and page of the picture and caption.");
             TestAssert.True(Render(oversized, resolver, mode, geometry).Select(page => page.Content)
                 .SequenceEqual(Render(oversizedInline, resolver, mode, geometry).Select(page => page.Content)),
                 "A frame that cannot fit on a fresh page retains the original picture and caption flow.");
         }
 
-        string Document(int prefixCount, string properties, int pictureHeight = 80, bool proofedCaption = false)
+        string Document(int prefixCount, string properties, int pictureHeight = 80, bool proofedCaption = false,
+            bool storePictureAndCaption = false)
         {
             string prefix = string.Concat(labels.Take(prefixCount).Select(label => Paragraph(label, exact)));
             string picture = TestFixtures.DocxInlinePngRun.Replace("cx=\"914400\" cy=\"914400\"",
                 FormattableString.Invariant($"cx=\"1016000\" cy=\"{pictureHeight * 12700}\""), StringComparison.Ordinal);
             string beforeCaption = proofedCaption ? """<w:proofErr w:type="spellStart"/>""" : "";
             string afterCaption = proofedCaption ? """<w:proofErr w:type="spellEnd"/>""" : "";
+            string content = $"{picture}{beforeCaption}<w:r><w:t>{caption}</w:t></w:r>{afterCaption}";
+            if (storePictureAndCaption) content = $"<w:sdt><w:sdtContent>{content}</w:sdtContent></w:sdt>";
             string input = TestFixtures.WriteDocxInlinePng($"""
                 {prefix}
-                <w:p><w:pPr><w:spacing w:before="0" w:after="0"/>{properties}</w:pPr>
-                {picture}{beforeCaption}<w:r><w:t>{caption}</w:t></w:r>{afterCaption}</w:p>
+                <w:p><w:pPr><w:spacing w:before="0" w:after="0"/>{properties}</w:pPr>{content}</w:p>
                 {Paragraph(follower, exact)}
                 """, TestFixtures.CreateRgbPng(1, 1, [255, 0, 0]));
             var parts = ReadParts(input);
@@ -2709,7 +2715,9 @@ internal static class DocxGlyphlessAnchorTests
             foreach (var (start, end) in new[]
             {
                 ("""<w:proofErr w:type="spellStart"/>""", """<w:proofErr w:type="spellEnd"/>"""),
-                ("""<w:permStart w:id="901" w:edGrp="everyone"/>""", """<w:permEnd w:id="901"/>""")
+                ("""<w:permStart w:id="901" w:edGrp="everyone"/>""", """<w:permEnd w:id="901"/>"""),
+                ("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>"),
+                ("""<w:customXml w:element="DropCap"><w:customXmlPr/>""", "</w:customXml>")
             })
             {
                 var marked = Render(frame, lowering: -14, start, end).Single();

@@ -625,7 +625,7 @@ internal sealed partial class DocxReader
                 KeepRules: { KeepNext: not true, KeepLines: not true } } ||
             paragraph.Spacing.ContextualSpacing == true || !DocxLayoutEngine.HasDistanceBasedParagraphSpacing(paragraph))
             return false;
-        return HasOnlyParagraphText(source, token, allowTabs: false);
+        return HasOnlyParagraphText(source.Elements(), token, allowTabs: false);
     }
 
     private static DocxParagraph ComposeBodyParagraphAcrossHiddenMarks(List<DocxBodyElement> elements, int start,

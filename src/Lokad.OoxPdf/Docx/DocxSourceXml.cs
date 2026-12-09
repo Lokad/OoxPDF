@@ -180,36 +180,52 @@ internal static class DocxSourceXml
     public static IEnumerable<XElement> EnumerateAdjacentStoredContent(XElement start, XElement scope,
         CancellationToken token, bool inlineContent = true, bool previous = false)
     {
-        Stack<XElement>? stored = null;
+        return EnumerateStoredPayload(AdjacentElements(), token, inlineContent, previous);
+
         // Walk through stored payload in the requested direction without
         // skipping authored elements that may delimit an adjacent range.
-        for (XElement position = start; !ReferenceEquals(position, scope); position = position.Parent!)
+        IEnumerable<XElement> AdjacentElements()
         {
-            token.ThrowIfCancellationRequested();
-            for (XNode? node = previous ? position.PreviousNode : position.NextNode;
-                node is not null; node = previous ? node.PreviousNode : node.NextNode)
+            for (XElement position = start; !ReferenceEquals(position, scope); position = position.Parent!)
             {
                 token.ThrowIfCancellationRequested();
-                if (node is not XElement sibling || !IsStoredChild(position.Parent!, sibling)) continue;
-
-                XElement child = sibling;
-                while (true)
+                for (XNode? node = previous ? position.PreviousNode : position.NextNode;
+                    node is not null; node = previous ? node.PreviousNode : node.NextNode)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (IsTransparentSourceContainer(child, inlineContent))
-                    {
-                        stored ??= new();
-                        var payloads = StoredChildren(child);
-                        foreach (var payload in previous ? payloads : payloads.Reverse())
-                        {
-                            token.ThrowIfCancellationRequested();
-                            stored.Push(payload);
-                        }
-                    }
-                    else yield return child;
-                    if (stored is null || !stored.TryPop(out var next)) break;
-                    child = next;
+                    if (node is XElement sibling && IsStoredChild(position.Parent!, sibling))
+                        yield return sibling;
                 }
+            }
+        }
+    }
+
+    public static IEnumerable<XElement> EnumerateStoredInlineContent(XElement paragraph, CancellationToken token) =>
+        EnumerateStoredPayload(paragraph.Elements(), token, inlineContent: true, previous: false, inlineSdtBoundaries: true);
+
+    private static IEnumerable<XElement> EnumerateStoredPayload(IEnumerable<XElement> elements, CancellationToken token,
+        bool inlineContent, bool previous, bool inlineSdtBoundaries = false)
+    {
+        Stack<XElement>? stored = null;
+        foreach (XElement element in elements)
+        {
+            XElement child = element;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                if (IsTransparentSourceContainer(child, inlineContent))
+                {
+                    stored ??= new();
+                    var payloads = StoredChildren(child, inlineSdtBoundaries);
+                    foreach (var payload in previous ? payloads : payloads.Reverse())
+                    {
+                        token.ThrowIfCancellationRequested();
+                        stored.Push(payload);
+                    }
+                }
+                else yield return child;
+                if (stored is null || !stored.TryPop(out var next)) break;
+                child = next;
             }
         }
     }
