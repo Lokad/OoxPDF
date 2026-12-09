@@ -577,10 +577,14 @@ internal sealed partial class DocxLayoutEngine
         CancellationToken cancellationToken, bool allowLegacyTableKeepFlow, out bool flowsThroughLegacyTable,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, int? pageCount = null,
         bool scaleMinimumBodyAdvances = false, bool fitStandaloneBodyPictures = false, bool allowJustifiedSpaceCompression = false,
-        bool unobstructedBodyFlow = false, bool allowSpacedDisplayWrap = false, double? physicalPageWidth = null)
+        bool unobstructedBodyFlow = false, bool allowSpacedDisplayWrap = false, double? physicalPageWidth = null,
+        bool allowSplitKeepFollower = false)
     {
         flowsThroughLegacyTable = false;
         bool canFlowThroughTable = allowLegacyTableKeepFlow && IsPlainKeepChainParagraph(paragraph);
+        bool canKeepOpening = allowSplitKeepFollower && unobstructedBodyFlow &&
+            keepBlocks is [var first, var second] && second == first + 1 &&
+            paragraph.KeepRules.KeepLines == true && HasIndependentKeepTextFrame(paragraph);
         double height = ParagraphHeight(paragraph);
         for (int index = 1; index < keepBlocks.Count; index++)
         {
@@ -595,7 +599,10 @@ internal sealed partial class DocxLayoutEngine
                     paragraph.EffectiveProperties.SpacingAfterPoints * paragraphSpacingScale,
                     paragraphSpacingScale);
                 height += spacingProfile.AppliedBeforeSpacing;
-                height += ParagraphHeight(nextParagraph.Paragraph);
+                var follower = nextParagraph.Paragraph;
+                double? followerCapacity = canKeepOpening && follower.KeepRules is { KeepLines: not true, KeepNext: not true } &&
+                    HasIndependentKeepTextFrame(follower) ? availableHeight - height : null;
+                height += ParagraphHeight(follower, followerCapacity);
                 paragraph = nextParagraph.Paragraph;
                 continue;
             }
@@ -612,7 +619,7 @@ internal sealed partial class DocxLayoutEngine
 
         return height;
 
-        double ParagraphHeight(DocxParagraph value)
+        double ParagraphHeight(DocxParagraph value, double? openingCapacity = null)
         {
             if (DocxMathParagraphPolicy.NeedsOrderedInlineLayout(value, mathEquations))
             {
@@ -636,7 +643,7 @@ internal sealed partial class DocxLayoutEngine
             double regular = EstimateParagraphContentHeight(value, availableWidth, textMeasurer, defaultTabStopPoints, pageNumber,
                 paragraphSpacingScale, scaleExactBodyAdvances, scaleMinimumBodyAdvances, cancellationToken,
                 mathEquations: mathEquations, pageCount: pageCount, allowJustifiedSpaceCompression: allowJustifiedSpaceCompression,
-                wrapDefaultTabsAtEdge: unobstructedBodyFlow);
+                wrapDefaultTabsAtEdge: unobstructedBodyFlow, openingCapacity: openingCapacity);
             if (!TryGetSinglePreparedMath(value, mathEquations, out DocxPreparedMathParagraph? math)) { return regular; }
             if (DocxMathParagraphPolicy.GetStandaloneRow(value) is not null)
                 return TryFitBodyDisplayMath(value, math, availableWidth, paragraphSpacingScale, pageContentHeight,
@@ -656,6 +663,10 @@ internal sealed partial class DocxLayoutEngine
             var expansion = ResolveInlineMathExpansion(math, size, lineHeight, lineHeight, paragraphSpacingScale, IsExactLineSpacing(value.EffectiveProperties));
             return regular + (lines.Length - proseLineCount) * lineHeight + expansion.Above + expansion.Below;
         }
+
+        static bool HasIndependentKeepTextFrame(DocxParagraph value) =>
+            IsPlainKeepChainParagraph(value) && value.InlineReferences.Count == 0 &&
+            !value.HasParagraphBorders && HasDistanceBasedParagraphSpacing(value);
 
         double EstimateFirstTableRowHeight(DocxTable table, double remainingHeight, double freshHeight, out bool continues)
         {
@@ -768,7 +779,7 @@ internal sealed partial class DocxLayoutEngine
         bool scaleMinimumBodyAdvances = false, CancellationToken cancellationToken = default,
         IReadOnlyDictionary<DocxEquation, DocxPreparedMathParagraph>? mathEquations = null, int? pageCount = null,
         bool allowJustifiedSpaceCompression = false, bool wrapDefaultTabsAtEdge = false,
-        bool requireCompleteTextWidth = false, double? rightInkLimit = null)
+        bool requireCompleteTextWidth = false, double? rightInkLimit = null, double? openingCapacity = null)
     {
         double height = 0d;
         double fontSize = GetParagraphFontSize(paragraph);
@@ -802,6 +813,10 @@ internal sealed partial class DocxLayoutEngine
                 imagePlan = CreateMidLinePlan(paragraph, textSpans, lines, firstParagraphWidth, continuationParagraphWidth,
                     DocxLineMetrics.ResolveBodyBaselineOffset(fontSize, profile.LineHeight, hasExplicitLineSpacing: false),
                     fixedScale, textMeasurer);
+            int minimumHead = openingCapacity.HasValue && DocxParagraphFragmentPolicy.HasWidowControl(paragraph) ? 2 : 1;
+            int openingLines = openingCapacity.HasValue && minimumHead < lines.Length
+                ? DocxParagraphFragmentPolicy.ResolveLineCount(paragraph, lines.Length, minimumHead, deferSingleHead: true) : 0;
+            double openingHeight = 0d;
             if (lines.Length != 0) height += ResolveListLabelFirstLineExtraLeading(paragraph, fontSize, textMeasurer);
             for (int index = 0; index < lines.Length; index++)
             {
@@ -836,7 +851,10 @@ internal sealed partial class DocxLayoutEngine
                         textMeasurer, useLineMetrics).Profile.LineHeight, bodyGridPitch)
                     : lineHeight;
                 height += (imagePlan?.ShiftAboveHeights[index] ?? 0d) + (imagePlan?.ExtraBelow(index) ?? 0d);
+                if (index + 1 == openingLines) openingHeight = height;
             }
+            if (openingCapacity is double capacity && height > capacity && openingHeight > 0d && openingHeight <= capacity)
+                return openingHeight;
         }
         else if (paragraph.Images.Count == 0 && paragraph.InlineTextBoxes.Count == 0)
         {

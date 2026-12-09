@@ -82,6 +82,33 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxKeptHeadingAdmitsOnlyLegalOpeningLinesOfItsFollower()
+    {
+        foreach (var (lineCount, keepLines, expected) in new (int, bool, int[])[] {
+            (5, false, [2, 3]),
+            (3, false, [0, 3]),
+            (5, true, [0, 5])
+        })
+        {
+            var filler = DocxTests.CreateDocxLayoutParagraph("Filler", fontSize: 8d, lineSpacingPoints: 12d);
+            var heading = DocxTests.CreateDocxLayoutParagraph("Heading", fontSize: 8d, lineSpacingPoints: 12d,
+                keepRules: DocxParagraphKeepRules.Empty with { KeepLines = true, KeepNext = true });
+            var follower = DocxTests.CreateDocxLayoutParagraph(string.Join(" ", Enumerable.Repeat("Follower", lineCount)),
+                fontSize: 8d, lineSpacingPoints: 12d,
+                keepRules: DocxParagraphKeepRules.Empty with { KeepLines = keepLines, WidowControl = true });
+            var document = new DocxDocument(90d, 92d, 10d, 10d, 10d, 10d, DocxPageSettings.Empty,
+                [], [], [], [new DocxParagraphElement(filler), new DocxParagraphElement(filler), new DocxParagraphElement(filler),
+                    new DocxParagraphElement(heading), new DocxParagraphElement(follower)]);
+            var layout = LayoutKeepChain(document);
+            TestAssert.Equal(2, layout.Pages.Count);
+            var lines = layout.Pages.Select(page => page.Items.OfType<DocxTextLineLayout>().ToArray()).ToArray();
+            TestAssert.True(lines.Select(line => line.Count(l => l.SourceBlockIndex == 4)).SequenceEqual(expected),
+                "The follower must retain legal widow fragments or move in full with its heading.");
+            TestAssert.True(lines[expected[0] == 0 ? 1 : 0].Any(l => l.SourceBlockIndex == 3 && l.Text == "Heading"),
+                "The heading must remain with the opening of its follower.");
+        }
+    }
+
     public static void DocxKeepChainsStopAtExplicitPageColumnAndSectionBoundaries()
     {
         foreach (string boundary in new[] { "page", "column", "section" })

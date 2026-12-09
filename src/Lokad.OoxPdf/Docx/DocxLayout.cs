@@ -3568,7 +3568,9 @@ internal sealed partial class DocxLayoutEngine
                         allowJustifiedSpaceCompression: document.Settings.CompatibilityMode == 15,
                         unobstructedBodyFlow: ResolveBodyWrapBands() is null,
                         allowSpacedDisplayWrap: AllowsSpacedDisplayWrap(),
-                        physicalPageWidth: page.Width);
+                        physicalPageWidth: page.Width,
+                        allowSplitKeepFollower: paragraphSpacingScale == 1d &&
+                            page.ColumnFrames.Count == 1 && continuousColumnBand is null);
                     if (startsKeepChain && FindKeptFollowingRectangle(keepBlocks) is
                             { WrapExclusionHeight: double rectangleHeight } followingRectangle &&
                         CanRehomeOwnWrapRectangle(keepHeight + rectangleHeight, keepBottom))
