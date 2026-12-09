@@ -90,6 +90,11 @@ internal sealed partial class PptxSceneBuilder
                 PptxColorMap masterColorMap = ReadMasterColorMap(masterXml);
                 PptxColorMap layoutColorMap = ReadColorMapOverride(layoutXml, masterColorMap);
                 PptxColorMap slideColorMap = ReadColorMapOverride(slideXml, masterColorMap, layoutColorMap);
+                // The slide controls both inherited paint layers. The layout
+                // also controls the master layer. Placeholder inheritance
+                // still uses the original layout and master parts.
+                bool showLayoutShapes = !OoxBoolean.IsOff((string?)slideXml.Root?.Attribute("showMasterSp"));
+                bool showMasterShapes = showLayoutShapes && !OoxBoolean.IsOff((string?)layoutXml?.Root?.Attribute("showMasterSp"));
                 slides.Add(new PptxSceneSlide(
                     slide.Index,
                     slide.PartName,
@@ -111,9 +116,9 @@ internal sealed partial class PptxSceneBuilder
                     HasSlideTransition(slideXml),
                     HasSlideTiming(slideXml),
                     HasSlideOleObject(slideXml),
-                    ReadShowMasterShapes(slideXml, layoutXml),
+                    showMasterShapes,
                     masterXml is null ? [] : ReadNodes(masterXml, [], theme, masterColorMap, package, masterRelationships, cancellationToken, document.DefaultTextStyle),
-                    layoutXml is null ? [] : ReadNodes(layoutXml, layoutSources, theme, layoutColorMap, package, layoutRelationships, cancellationToken, document.DefaultTextStyle),
+                    layoutXml is null || !showLayoutShapes ? [] : ReadNodes(layoutXml, layoutSources, theme, layoutColorMap, package, layoutRelationships, cancellationToken, document.DefaultTextStyle),
                     ReadNodes(slideXml, slideSources, theme, slideColorMap, package, slideRelationships, cancellationToken, document.DefaultTextStyle)));
             }
 
@@ -156,14 +161,6 @@ internal sealed partial class PptxSceneBuilder
         }
 
         bool HasSlideTiming(XDocument slideXml) => slideXml.Root?.Element(PresentationNamespace + "timing") is not null;
-
-        // Both owners must allow master artwork. PowerPoint keeps a layout's
-        // suppression even when the slide explicitly allows it; absent means show.
-        bool ReadShowMasterShapes(XDocument slideXml, XDocument? layoutXml)
-        {
-            return !OoxBoolean.IsOff((string?)slideXml.Root?.Attribute("showMasterSp")) &&
-                !OoxBoolean.IsOff((string?)layoutXml?.Root?.Attribute("showMasterSp"));
-        }
 
         bool HasSlideTransition(XDocument slideXml) => slideXml.Root?.Element(PresentationNamespace + "transition") is not null;
     }

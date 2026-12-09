@@ -126,7 +126,7 @@ internal static class PptxVisibilityTests
                 var (models, layout) = PptxRenderer.InspectShapeText(context);
                 var flow = PptxRenderer.InspectTextFlow(document, package, 0, scene, fonts);
                 var glyphs = PptxRenderer.InspectTextGlyphRuns(document, package, 0, scene, fonts);
-                int admittedFrames = 1 + (showMaster ? 1 : 0) + (hidden ? 0 : 1);
+                int admittedFrames = (showMaster ? 2 : 0) + (hidden ? 0 : 1);
                 TestAssert.Equal(admittedFrames, models.Count);
                 TestAssert.Equal(admittedFrames, layout.Frames.Count);
                 TestAssert.Equal(admittedFrames, flow.Frames.Count);
@@ -143,7 +143,7 @@ internal static class PptxVisibilityTests
                 {
                     TestAssert.Equal(showMaster, text.Contains("Master text", StringComparison.Ordinal));
                     TestAssert.Equal(!hidden, text.Contains("Slide text", StringComparison.Ordinal));
-                    TestAssert.Contains("Layout text", text);
+                    TestAssert.Equal(showMaster, text.Contains("Layout text", StringComparison.Ordinal));
                     TestAssert.DoesNotContain("Extension text", text);
                 }
             }
@@ -227,32 +227,30 @@ internal static class PptxVisibilityTests
     public static void PptxMasterShapeVisibilityPreservesOwnedFills()
     {
         var resolver = new PortableRenderingTests.PinnedResolver();
-        foreach (string? flag in new string?[] { null, "0", "1" })
+        foreach (var sample in new (string? Slide, string? Layout, bool MasterInk, bool LayoutInk)[]
         {
-            string input = WriteMasterShapePackage(flag);
+            (null, null, true, true),
+            ("0", "1", false, false),
+            ("1", "0", false, true),
+            ("0", "0", false, false)
+        })
+        {
+            string input = WriteMasterShapePackage(sample.Slide, layoutShowMasterSp: sample.Layout);
             try
             {
                 using var package = OoxPackage.Open(input, default);
                 PptxDocument document = new PptxReader().Read(package, default);
-                if (flag == "1")
-                {
-                    // The explicit true case uses the same admitted scene
-                    // artwork as the default, whose paint is checked below.
-                    TestAssert.True(new PptxSceneBuilder().Build(document, package, default).Slides.Single().ShowMasterShapes,
-                        "An explicitly visible master must be admitted.");
-                    continue;
-                }
-
                 PdfPage page = new PptxRenderer(resolver).RenderPagesAsync(document, package, null, default)
                     .ToBlockingEnumerable().Single();
                 var actual = Regex.Matches(page.Content,
                     @"(?m)^(?<color>1 0 0|0 1 0|0 0 1) rg\r?\n(?<bounds>[-\d.]+ [-\d.]+ [\d.]+ [\d.]+) re f\*?\r?$")
                     .Select(match => (match.Groups["color"].Value, match.Groups["bounds"].Value));
-                (string Color, string Bounds)[] expected = flag is null
-                    ? [("1 0 0", "72 396 72 72"), ("0 1 0", "144 324 72 72"), ("0 0 1", "216 252 72 72")]
-                    : [("0 1 0", "144 324 72 72"), ("0 0 1", "216 252 72 72")];
+                var expected = new List<(string Color, string Bounds)>();
+                if (sample.MasterInk) expected.Add(("1 0 0", "72 396 72 72"));
+                if (sample.LayoutInk) expected.Add(("0 1 0", "144 324 72 72"));
+                expected.Add(("0 0 1", "216 252 72 72"));
                 TestAssert.True(actual.SequenceEqual(expected),
-                    "The admitted master, layout and slide must fill their own rectangles in layer order.");
+                    $"Slide flag {sample.Slide ?? "absent"} and layout flag {sample.Layout ?? "absent"} must preserve the admitted paint layers.");
             }
             finally { File.Delete(input); }
         }
@@ -358,7 +356,7 @@ internal static class PptxVisibilityTests
         });
     }
 
-    private static string WriteMasterShapePackage(string? showMasterSp, bool withText = false)
+    private static string WriteMasterShapePackage(string? showMasterSp, bool withText = false, string? layoutShowMasterSp = null)
     {
         string slide = PptxTests.InheritedShapePart("0000FF", 2743200, 2743200);
         if (showMasterSp is not null)
@@ -366,10 +364,19 @@ internal static class PptxVisibilityTests
             slide = slide.Replace("<p:sld ", "<p:sld showMasterSp=\"" + showMasterSp + "\" ");
         }
 
-        return TestFixtures.WriteTempPackage(".pptx", PptxTests.InheritedShapePackageEntries(
+        var parts = PptxTests.InheritedShapePackageEntries(
             AddText(PptxTests.InheritedShapePart("FF0000", 914400, 914400), "Master text"),
             AddText(PptxTests.InheritedShapePart("00FF00", 1828800, 1828800), "Layout text"),
-            AddText(slide, "Slide text")));
+            AddText(slide, "Slide text"));
+        if (layoutShowMasterSp is not null)
+        {
+            const string layoutPart = "ppt/slideLayouts/slideLayout1.xml";
+            var layout = XDocument.Parse(parts[layoutPart]);
+            layout.Root!.Name = OoxNamespaces.PresentationNamespace + "sldLayout";
+            layout.Root.SetAttributeValue("showMasterSp", layoutShowMasterSp);
+            parts[layoutPart] = layout.ToString(SaveOptions.DisableFormatting);
+        }
+        return TestFixtures.WriteTempPackage(".pptx", parts);
 
         string AddText(string xml, string text) => withText
             ? xml.Replace("</p:spPr>", "</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz=\"1200\"><a:latin typeface=\"Arial\"/></a:rPr><a:t>" + text + "</a:t></a:r></a:p></p:txBody>", StringComparison.Ordinal)
