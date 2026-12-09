@@ -268,8 +268,9 @@ internal sealed partial class DocxReader
             if (!IsUnsupportedParagraphSectionBreak(type)) continue;
             XElement? paragraph = section.Parent?.Parent;
             if (string.Equals(type, "continuous", StringComparison.OrdinalIgnoreCase) &&
-                body is not null && paragraph?.Name == WordprocessingNamespace + "p" && paragraph.Parent == body &&
-                HasContinuousSectionGeometryOnly(section))
+                body is not null && paragraph?.Name == WordprocessingNamespace + "p" &&
+                HasContinuousSectionGeometryOnly(section) &&
+                DocxSourceXml.FindStoredSourceOwner(paragraph, cancellationToken, inlineContent: false) == body)
             {
                 continuousSectionWarnings++;
                 continue;

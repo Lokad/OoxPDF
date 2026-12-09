@@ -337,18 +337,21 @@ internal static partial class DocxFootnotesTests
                 _ = PortableRenderingTests.ReadPaintedSourceLabel(paged[page], labels[page]);
 
             var flow = Render("continuous", pageBreaks: false).Single();
+            var stored = Render("continuous", pageBreaks: false, stored: true).Single();
+            TestAssert.Equal(flow.Content, stored.Content);
             _ = PortableRenderingTests.ReadPaintedSourceLabels(flow, labels);
             var noGrid = Render("continuous", pageBreaks: false, defaultGrid: true).Single();
             TestAssert.Equal(flow.Content, noGrid.Content);
 
             _ = Render("continuous", pageBreaks: true, fallback: "paper");
+            _ = Render("continuous", pageBreaks: true, fallback: "paper", stored: true);
             _ = Render("continuous", pageBreaks: false, fallback: "columns");
             _ = Render("continuous", pageBreaks: false, fallback: "header-distance");
             _ = Render("continuous", pageBreaks: false, fallback: "nested-unknown");
             _ = Render("continuous", pageBreaks: false, fallback: "document-grid");
             _ = Render("continuous", pageBreaks: false, fallback: "untyped-grid");
 
-            PdfPage[] Render(string type, bool pageBreaks, string? fallback = null, bool defaultGrid = false)
+            PdfPage[] Render(string type, bool pageBreaks, string? fallback = null, bool defaultGrid = false, bool stored = false)
             {
                 var diagnostics = new List<OoxPdfDiagnostic>();
                 var source = ReadComposedSections(type, type, "plain", mode,
@@ -365,7 +368,9 @@ internal static partial class DocxFootnotesTests
                         var fourth = new XElement(w + "p",
                             pageBreaks ? new XElement(w + "pPr", new XElement(w + "pageBreakBefore")) : null,
                             Text(labels[3]));
-                        final.AddBeforeSelf(third, fourth);
+                        final.AddBeforeSelf(stored
+                            ? new XElement(w + "sdt", new XElement(w + "sdtPr"), new XElement(w + "sdtContent", third))
+                            : third, fourth);
                         if (fallback == "paper")
                             final.Element(w + "pgSz")!.SetAttributeValue(w + "w", "10800");
                         if (defaultGrid)
