@@ -5132,6 +5132,19 @@ internal static class DocxGlyphlessAnchorTests
             var run = new XElement(w + "r", pict);
             mark.Add(run);
             PdfPage placed = Paint(mode, geometry);
+            foreach (var wrapper in new[]
+            {
+                new XElement(w + "sdt", new XElement(w + "sdtContent")),
+                new XElement(w + "customXml", new XAttribute(w + "element", "noteOwner"))
+            })
+            {
+                mark.AddBeforeSelf(wrapper);
+                mark.Remove();
+                (wrapper.Element(w + "sdtContent") ?? wrapper).Add(mark);
+                TestAssert.Equal(placed.Content, Paint(mode, geometry).Content);
+                mark.Remove();
+                wrapper.ReplaceWith(mark);
+            }
             foreach (XElement owner in new[] { run, box })
             {
                 var declaration = new XAttribute(XNamespace.Xmlns + "unused", "urn:lokad:unused");

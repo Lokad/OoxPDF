@@ -325,7 +325,7 @@ internal sealed partial class DocxReader
                             ignoreHardBreaks: !honorHardBreaks, cancellationToken);
                     if (canTrackVmlTextBox && blockIndex == elements.Count - 1 && flowFields.Count == 0 &&
                         !hasHiddenMark && precedingHiddenMarks is null &&
-                        TryReadStockBodyVmlTextBox(element, blockIndex, out var textBox, out var drawing))
+                        TryReadStockBodyVmlTextBox(element, blockIndex, cancellationToken, out var textBox, out var drawing))
                     {
                         var boxBody = ReadTextBoxBodyElements(textBox, styles, numbering, documentSettings, package, relationships,
                             markupMode, cancellationToken);

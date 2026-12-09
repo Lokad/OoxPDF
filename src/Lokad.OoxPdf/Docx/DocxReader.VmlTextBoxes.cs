@@ -71,13 +71,13 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static bool TryReadStockBodyVmlTextBox(XElement paragraph, int block,
+    private static bool TryReadStockBodyVmlTextBox(XElement paragraph, int block, CancellationToken token,
         out XElement content, out DocxFloatingDrawing drawing)
     {
         content = null!;
         drawing = null!;
         XNamespace w = WordprocessingNamespace, v = VmlNamespace, w10 = "urn:schemas-microsoft-com:office:word";
-        if (paragraph.Parent?.Name != w + "body" ||
+        if (DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false)?.Name != w + "body" ||
             paragraph.Element(w + "pPr")?.Elements().Any(property => property.Name != w + "jc") == true ||
             paragraph.Elements().Where(child => child.Name != w + "pPr").Take(2).ToArray() is not [var run] ||
             run.Name != w + "r" || run.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
