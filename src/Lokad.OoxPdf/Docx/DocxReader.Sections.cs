@@ -411,7 +411,7 @@ internal sealed partial class DocxReader
                     RecordsDrawingSourcePosition(source, token))
                     positions[source] = (textOffset, order);
             }
-            textOffset += ReadRunTextChild(child).Length;
+            textOffset += ReadRunTextChild(child, token).Length;
         }
         return positions;
     }

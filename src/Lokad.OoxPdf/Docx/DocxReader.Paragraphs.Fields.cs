@@ -105,7 +105,7 @@ internal sealed partial class DocxReader
                         unsupported |= ProcessComplexFieldRunChild(part, fields, projections, markupMode, token);
                     }
                 }
-                else if (fields.Count != 0 && IsFieldResultContent(child))
+                else if (fields.Count != 0 && IsFieldResultContent(child, token))
                 {
                     // Equations live beside runs and share the active result.
                     ProcessComplexFieldRunChild(child, fields, projections, markupMode, token);
@@ -250,9 +250,9 @@ internal sealed partial class DocxReader
 
     // Math and pictures are result items, rather than ordinary w:r text children.
     // Both field forms and the diagnostic scan use this source-content rule.
-    private static bool IsFieldResultContent(XElement element, bool inFieldResult = false) =>
+    private static bool IsFieldResultContent(XElement element, CancellationToken token, bool inFieldResult = false) =>
         element.Name == MathNamespace + "oMath" || element.Name == MathNamespace + "oMathPara" ||
-        ReadRunTextChild(element, inFieldResult).Length != 0 ||
+        ReadRunTextChild(element, token, inFieldResult).Length != 0 ||
         IsCachedFieldDrawing(element) &&
             element.Descendants().Any(content => content.Name == DrawingNamespace + "blip" || content.Name == VmlNamespace + "imagedata");
 
@@ -262,7 +262,8 @@ internal sealed partial class DocxReader
     private static bool IsCachedFieldNoteReference(XElement element) =>
         ResolveInlineReferenceKind(element) is DocxRelatedStoryKind.Footnote or DocxRelatedStoryKind.Endnote;
 
-    private static bool FieldHasCachedResultContent(XElement field) => field.Descendants().Any(element => IsFieldResultContent(element));
+    private static bool FieldHasCachedResultContent(XElement field, CancellationToken token) =>
+        field.Descendants().Any(element => IsFieldResultContent(element, token));
 
     // A closed IF without a separator has no cached result. Its nested
     // operand caches remain instructions. Restrict this fallback to a plain
@@ -368,7 +369,7 @@ internal sealed partial class DocxReader
             return false;
         }
 
-        if (fields.Count != 0 && IsFieldResultContent(child, inFieldResult))
+        if (fields.Count != 0 && IsFieldResultContent(child, token, inFieldResult))
         {
             for (int fieldIndex = 0; fieldIndex < fields.Count; fieldIndex++)
             {

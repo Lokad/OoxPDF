@@ -66,13 +66,16 @@ internal static partial class DocxInlineCompositionTests
             var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
             var header = Render(ReadStaticBreakFrame("header", mode, 2));
             AssertMetricPaint(header, Render(ReadStaticBreakFrame("header", mode, 2, pageAndColumn: true)));
-            AssertMetricPaint(Render(ReadStaticBreakFrame("footer", mode, 0)),
-                Render(ReadStaticBreakFrame("footer", mode, 2, pageAndColumn: true)));
+            AssertMetricPaint(header, Render(ReadStaticBreakFrame("header", mode, 2, pageAndColumn: true, storedOwner: true)));
+            var footer = Render(ReadStaticBreakFrame("footer", mode, 0));
+            AssertMetricPaint(footer, Render(ReadStaticBreakFrame("footer", mode, 2, pageAndColumn: true)));
+            AssertMetricPaint(footer, Render(ReadStaticBreakFrame("footer", mode, 2, pageAndColumn: true, storedOwner: true)));
             TestAssert.True(Math.Abs(BreakOrigin(header, "BreakOmega.") - BreakOrigin(header, "BreakAlpha.")) > 0d,
                 "The header has two distinct painted baselines.");
 
             var footnote = Render(ReadFootnote(false));
             AssertMetricPaint(footnote, Render(ReadFootnote(true)));
+            AssertMetricPaint(footnote, Render(ReadFootnote(true, storedOwner: true)));
             TestAssert.True(Math.Abs(BreakOrigin(footnote, "BreakOmega.") - BreakOrigin(footnote, "BreakAlpha.")) > 0d,
                 "The note has two distinct painted baselines.");
             TestAssert.True(footnote.Any(page => page.Annotations.Any(annotation => annotation.Destination is not null)),
@@ -81,7 +84,7 @@ internal static partial class DocxInlineCompositionTests
             PdfPage[] Render(DocxDocument source) =>
                 renderer.RenderPagesAsync(source, null, default).ToBlockingEnumerable().ToArray();
 
-            DocxDocument ReadFootnote(bool pageAndColumn) =>
+            DocxDocument ReadFootnote(bool pageAndColumn, bool storedOwner = false) =>
                 ReadMutation("CompositionProbes/linked-footnote-picture-report", mode, false, false,
                     (xml, w, _) =>
                     {
@@ -93,6 +96,8 @@ internal static partial class DocxInlineCompositionTests
                             new XElement(w + "r", SourceBreak(w, pageAndColumn ? "page" : null)),
                             new XElement(w + "r", SourceBreak(w, pageAndColumn ? "column" : null)),
                             new XElement(w + "r", new XElement(w + "t", "BreakOmega.")));
+                        if (storedOwner)
+                            paragraph.ReplaceWith(MetadataWrapper(w, "customXml", paragraph));
                     }, partOverride: "word/footnotes.xml");
         }
     }
@@ -105,7 +110,8 @@ internal static partial class DocxInlineCompositionTests
         .Single(show => show.Text.Contains(word, StringComparison.Ordinal)).Y;
 
     private static DocxDocument ReadStaticBreakFrame(string container, OoxPdfDocxMarkupMode mode,
-        int breaks, bool hidden = false, int leading = 0, int trailing = 0, bool pageAndColumn = false) =>
+        int breaks, bool hidden = false, int leading = 0, int trailing = 0, bool pageAndColumn = false,
+        bool storedOwner = false) =>
         ReadPlainTabFields(container, mode, "none", paragraphChange: (paragraph, w) =>
         {
             var properties = paragraph.Element(w + "pPr")!;
@@ -120,6 +126,8 @@ internal static partial class DocxInlineCompositionTests
             paragraph.Add(Run(new XElement(w + "t", "BreakOmega.")));
             AddBreaks(trailing, false);
             paragraph.AddAfterSelf(new XElement(w + "p", new XElement(properties), Run(new XElement(w + "t", "BreakFollowing."))));
+            if (storedOwner)
+                paragraph.ReplaceWith(new XElement(w + "sdt", new XElement(w + "sdtContent", paragraph)));
 
             XElement Run(params object[] content) => new(w + "r", style is null ? null : new XElement(style), content);
             void AddBreaks(int count, bool hide)

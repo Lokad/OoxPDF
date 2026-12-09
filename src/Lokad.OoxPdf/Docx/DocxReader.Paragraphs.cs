@@ -273,7 +273,7 @@ internal sealed partial class DocxReader
                 {
                     foreach (XElement run in container.Descendants(WordprocessingNamespace + "r"))
                     {
-                        deletedText.Append(ReadRunText(run));
+                        deletedText.Append(ReadRunText(run, cancellationToken));
                     }
                 }
 
@@ -799,7 +799,7 @@ internal sealed partial class DocxReader
             int fieldTextLengthStart = runs.Sum(run => run.Text.Length);
             var fragment = field.Annotation<ComputedSimpleFieldFragment>();
             bool ownsCounter = fragment?.OwnsCounter != false;
-            bool hasCachedResult = ownsCounter && FieldHasCachedResultContent(fragment?.Source ?? field);
+            bool hasCachedResult = ownsCounter && FieldHasCachedResultContent(fragment?.Source ?? field, cancellationToken);
             if (placeholder is not null)
             {
                 int? fieldItemIndex = inlineItems?.Count;
@@ -993,7 +993,7 @@ internal sealed partial class DocxReader
                             childIndex++;
                         }
                     }
-                    int storedTextLength = ReadRunText(resultRun).Length;
+                    int storedTextLength = ReadRunText(resultRun, cancellationToken).Length;
                     if (storedTextLength != 0) NoteStoredContent();
                     resultTextOffset += storedTextLength;
                 }
@@ -1145,7 +1145,7 @@ internal sealed partial class DocxReader
                 RetainNonRenderingRunOwner(currentSourceRunIndex, runRevisions);
                 return;
             }
-            string text = ReadRunText(run);
+            string text = ReadRunText(run, cancellationToken);
             // Record authored picture children before processing field boundaries.
             bool hasComplexFieldMarkup = run.Elements().Any(IsComplexFieldMarkupElement);
             HashSet<XElement>? fieldPictureChildren = null;
@@ -1535,7 +1535,7 @@ internal sealed partial class DocxReader
                 atLeadingSource &= child.Name == WordprocessingNamespace + "rPr";
                 bool isInstructionText = IsFieldInstructionText(child);
                 // Outside a complex field's code region, instruction text follows the ordinary text rules.
-                string childText = ReadRunTextChild(child, includeInstructionText: field is not { InResult: false });
+                string childText = ReadRunTextChild(child, cancellationToken, includeInstructionText: field is not { InResult: false });
                 if (child.Name == WordprocessingNamespace + "fldChar")
                 {
                     var position = field?.PendingPlaceholder is { SourceRunIndex: < 0 }
@@ -1936,7 +1936,7 @@ internal sealed partial class DocxReader
                     documentSettings: documentSettings,
                     runs: runs, cancellationToken: cancellationToken);
 
-                textOffset += ReadRunTextChild(child).Length;
+                textOffset += ReadRunTextChild(child, cancellationToken).Length;
                 childIndex++;
             }
         }
@@ -2657,7 +2657,7 @@ internal sealed partial class DocxReader
                 bool isText = following.Name == WordprocessingNamespace + "t" || isDeletedText;
                 if (!isText && (following.HasElements || following.Value.Length != 0 ||
                     following.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration))) return null;
-                string text = DocxTextRun.ResolveDisplayText(ReadRunTextChild(following), resolvedRun.AllCaps == true);
+                string text = DocxTextRun.ResolveDisplayText(ReadRunTextChild(following, cancellationToken), resolvedRun.AllCaps == true);
                 if (text.Length != 0)
                 {
                     int length = DocxCustomNoteMarkerOwners.GetLeadingLiteralMarkLength(text);
@@ -2859,12 +2859,12 @@ internal sealed partial class DocxReader
         return new(edge, space);
     }
 
-    private static string ReadRunText(XElement run)
+    private static string ReadRunText(XElement run, CancellationToken token)
     {
         var text = new System.Text.StringBuilder();
         foreach (XElement child in run.Elements())
         {
-            text.Append(ReadRunTextChild(child));
+            text.Append(ReadRunTextChild(child, token));
         }
 
         return text.ToString();
@@ -2932,7 +2932,7 @@ internal sealed partial class DocxReader
         return foundBreak ? prefixLength : 0;
     }
 
-    private static string ReadRunTextChild(XElement child, bool includeInstructionText = false)
+    private static string ReadRunTextChild(XElement child, CancellationToken token, bool includeInstructionText = false)
     {
         if (child.Name == WordprocessingNamespace + "sym")
         {
@@ -2991,7 +2991,7 @@ internal sealed partial class DocxReader
             return "\u00AD";
         }
 
-        if (DocxSourceXml.IsTextWrappingBreak(child) || IsOwnedStoryLineBreak(child))
+        if (DocxSourceXml.IsTextWrappingBreak(child) || IsOwnedStoryLineBreak(child, token))
         {
             return "\n";
         }
@@ -3003,16 +3003,16 @@ internal sealed partial class DocxReader
         child.Name == WordprocessingNamespace + "br" && DocxSourceXml.IsTextWrappingBreak(child) &&
         (string?)child.Attribute(WordprocessingNamespace + "clear") is not (null or "none");
 
-    private static bool IsOwnedStoryLineBreak(XElement child)
+    private static bool IsOwnedStoryLineBreak(XElement child, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace;
         if (child.Name != w + "br" || child.Parent?.Name != w + "r" || !IsPageOrColumnBreak(child))
             return false;
 
-        // A direct header or ordinary footnote paragraph keeps these run breaks
+        // A header or ordinary footnote paragraph keeps these run breaks
         // inside its story. Sharing the text path also preserves source offsets.
         XElement? paragraph = child.Ancestors(w + "p").FirstOrDefault();
-        XElement? owner = paragraph?.Parent;
+        XElement? owner = paragraph is null ? null : DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false);
         return owner?.Name == w + "hdr" ||
             owner?.Name == w + "footnote" && (string?)owner.Attribute(w + "type") is null or "normal";
     }
