@@ -4488,23 +4488,31 @@ internal sealed partial class DocxLayoutEngine
 
                     bool CanFitWithoutTrailingAutoLeading()
                     {
-                        if (bottomBorder is not null || !lastLine || line.Spans.Count == 0 || reserveTail || midLinePlan is not null || inlineMath is not null ||
+                        if (bottomBorder is not null || line.Spans.Count == 0 || reserveTail || midLinePlan is not null || inlineMath is not null ||
                             paragraphSpacingScale != 1d || ResolveBodyWrapBands() is not null || drawingPositions.Count != 0 ||
                             currentPageFootnoteReserveHeight != 0d ||
                             lineProfile is not { Source: DocxLineHeightSource.BodySingleLineAuto, EffectiveLineSpacingFactor: double factor } ||
                             !(factor > 1d) ||
                             !DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) || !DocxPlainBodyFrame.IsPlainParagraph(paragraph) ||
                             paragraph is not { PageBreakBefore: false, HasStyleSeparator: false, InlineReferences.Count: 0, Shading: null } ||
-                            paragraph.Runs.Any(run => run.Text.AsSpan().ContainsAny('\t', '\n', '\r')) ||
                             keepRules.KeepLines == true || elementIndex <= keepChainEndIndex ||
                             textMeasurer is not DocxFontPlanTextMeasurer fontPlan) return false;
 
                         double footerDisplacement = ResolveBodyFooterDisplacement();
                         if (frameBottom != page.MarginBottom + footerDisplacement) return false;
-                        // At an ordinary page edge, Word can leave the unused
-                        // multiple-spacing increment below a fitting natural line.
-                        if (footerDisplacement == 0d && (page.HasFixedBottomMargin || page.ColumnFrames.Count != 1 ||
-                            continuousColumnBand is not null || hasNormalNotes ||
+
+                        if (footerDisplacement == 0d && page.ColumnFrames.Count > 1)
+                        {
+                            // A natural column break can end the current fragment
+                            // without charging leading intended for the next line.
+                            if (OoxBoolean.IsOff(page.SectionProperties.ColumnEqualWidthValue) || bodyGridPitch is not null ||
+                                paragraph.HasParagraphBorders || paragraph.HasClearTextWrappingBreak ||
+                                string.IsNullOrWhiteSpace(line.Text) || line.Text.Contains('\t')) return false;
+                        }
+                        else if (!lastLine || paragraph.Runs.Any(run => run.Text.AsSpan().ContainsAny('\t', '\n', '\r')))
+                            return false;
+
+                        if (footerDisplacement == 0d && (page.HasFixedBottomMargin || continuousColumnBand is not null || hasNormalNotes ||
                             !FitsLineAdvance(lineProfile.LineHeight / factor, cursorY - frameBottom))) return false;
 
                         // Keep the full flow advance for following content and

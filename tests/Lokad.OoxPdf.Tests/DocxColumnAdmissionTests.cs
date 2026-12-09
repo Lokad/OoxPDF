@@ -42,6 +42,56 @@ internal static partial class DocxColumnAdmissionTests
         }
     }
 
+    public static void DocxColumnAdmissionKeepsNaturallyFittingTextBeforeAdvancing()
+    {
+        const string target = "Target gyp";
+        const string continuation = "Continuation gyp";
+        foreach (bool review in new[] { false, true })
+        {
+            var renderer = Renderer(review, new PortableRenderingTests.PinnedResolver());
+            var roomy = Render(600).Single();
+            var clear = Render(850).Single();
+            var crossing = Render(940).Single();
+            var roomyTarget = PortableRenderingTests.ReadPaintedSourceLabel(roomy, target);
+            double inkBottom = roomyTarget.Min(glyph => glyph.Ink.Y);
+            TestAssert.True(inkBottom > 42.5d && inkBottom < 47d,
+                "The two authored column boundaries straddle the target's painted ink.");
+            TestAssert.True(roomyTarget.SequenceEqual(PortableRenderingTests.ReadPaintedSourceLabel(clear, target)),
+                "Unused leading can fall below the frame without moving a fitting line.");
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(clear, continuation).Min(glyph => glyph.Ink.X) > 150d,
+                "The full advance still carries the following line to the next column.");
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(crossing, target).Min(glyph => glyph.Ink.X) > 150d,
+                "When the target's natural box or ink crosses the boundary, it moves intact.");
+
+            PdfPage[] Render(int bottomMargin)
+            {
+                using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = $$"""
+                        <w:document xmlns:w="{{Word}}"><w:body>
+                          <w:p><w:pPr><w:spacing w:before="0" w:after="4000" w:line="240" w:lineRule="exact"/></w:pPr>
+                            <w:r><w:t>Preceding body</w:t></w:r>
+                          </w:p>
+                          <w:p><w:pPr><w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="auto"/></w:pPr>
+                            <w:r><w:rPr><w:rFonts w:ascii="DejaVu Sans" w:hAnsi="DejaVu Sans"/><w:sz w:val="24"/></w:rPr>
+                              <w:t>{{target}}</w:t><w:br/><w:t>{{continuation}}</w:t><w:br/><w:t>Closing body</w:t>
+                            </w:r>
+                          </w:p>
+                          <w:sectPr><w:pgSz w:w="6000" w:h="6000"/>
+                            <w:pgMar w:top="600" w:bottom="{{bottomMargin}}" w:left="600" w:right="600"/>
+                            <w:cols w:num="2" w:space="360"/>
+                          </w:sectPr>
+                        </w:body></w:document>
+                        """
+                });
+                var mode = review ? OoxPdfDocxMarkupMode.AllMarkup : OoxPdfDocxMarkupMode.Final;
+                return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, mode), null, default).ToBlockingEnumerable().ToArray();
+            }
+        }
+    }
+
     public static void DocxColumnAdmissionTreatsFalseAndOffAsUnequalWidths()
     {
         const string input = "wide-narrow-pages.docx";
