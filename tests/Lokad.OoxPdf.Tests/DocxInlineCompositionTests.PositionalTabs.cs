@@ -79,8 +79,14 @@ internal static partial class DocxInlineCompositionTests
             string tab = $"""<w:ptab w:alignment="{alignment}" w:relativeTo="margin" w:leader="none"/>""";
             bool center = alignment == "center";
             var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, CachedMathGeometry(mode));
-            var wide = Render(1920, $"<w:r>{prefix}</w:r><w:r>{tab}</w:r><w:r>{suffix}</w:r>", out var wideWarnings);
+            string separateRuns = $"<w:r>{prefix}</w:r><w:r>{tab}</w:r><w:r>{suffix}</w:r>";
+            var wide = Render(1920, separateRuns, out var wideWarnings);
             TestAssert.Equal(0, wideWarnings.Count(item => item.Id == approximation));
+            var storedWide = Render(1920, separateRuns, out var storedWideWarnings, stored: true);
+            TestAssert.True(wide.Select(page => page.Content).SequenceEqual(storedWide.Select(page => page.Content)),
+                "The stored header uses both printed margin frames.");
+            TestAssert.True(wideWarnings.SequenceEqual(storedWideWarnings),
+                "The stored header keeps the direct header's diagnostics on fitting sheets.");
             var first = PortableRenderingTests.ReadPaintedSourceLabels(wide[0], labels);
             var second = PortableRenderingTests.ReadPaintedSourceLabels(wide[1], labels);
             TestAssert.Equal(first[0][0].Origin.Y, first[1][0].Origin.Y);
@@ -97,20 +103,28 @@ internal static partial class DocxInlineCompositionTests
                 TestAssert.Equal("Space", overrunWarnings.Single(item => item.Id == approximation).Fallback);
             }
 
-            var narrow = Render(5340, $"<w:r>{prefix}</w:r><w:r>{tab}</w:r><w:r>{suffix}</w:r>", out var narrowWarnings, left: 5340);
+            var narrow = Render(5340, separateRuns, out var narrowWarnings, left: 5340);
             TestAssert.Equal("/word/header.xml", narrowWarnings.Single(item => item.Id == approximation).PartName);
             TestAssert.Equal(wide[0].Content, narrow[0].Content);
             _ = PortableRenderingTests.ReadPaintedSourceLabels(narrow[1], labels);
+            var storedNarrow = Render(5340, separateRuns, out var storedNarrowWarnings, left: 5340, stored: true);
+            TestAssert.True(narrow.Select(page => page.Content).SequenceEqual(storedNarrow.Select(page => page.Content)),
+                "The stored header keeps the same narrow-sheet fallback.");
+            TestAssert.True(narrowWarnings.SequenceEqual(storedNarrowWarnings),
+                "The stored header reports the same part-level approximation for its narrow sheet.");
 
             var packed = Render(1920, $"<w:r>{prefix}{tab}{suffix}</w:r>", out var packedWarnings);
             TestAssert.Equal("Space", packedWarnings.Single(item => item.Id == approximation).Fallback);
             var packedLabels = PortableRenderingTests.ReadPaintedSourceLabels(packed[0], labels);
             TestAssert.True(packedLabels[1][0].Origin.X < 200, "The packed run retains its source text and space fallback.");
 
-            Pdf.PdfPage[] Render(int right, string runs, out List<OoxPdfDiagnostic> diagnostics, int left = 1440)
+            Pdf.PdfPage[] Render(int right, string runs, out List<OoxPdfDiagnostic> diagnostics, int left = 1440,
+                bool stored = false)
             {
                 const string headerType = """<Override PartName="/word/header.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>""";
                 const string body = "<w:r><w:t>BodyLabel</w:t></w:r>";
+                string header = $"""<w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="1800"/></w:tabs></w:pPr>{runs}</w:p>""";
+                if (stored) header = $"<w:sdt><w:sdtPr><w:richText/></w:sdtPr><w:sdtContent>{header}</w:sdtContent></w:sdt>";
                 using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
                 {
                     ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", headerType + "</Types>", StringComparison.Ordinal),
@@ -127,9 +141,7 @@ internal static partial class DocxInlineCompositionTests
                         </w:body></w:document>
                         """,
                     ["word/header.xml"] = $$"""
-                        <w:hdr xmlns:w="{{WordprocessingNamespace}}"><w:p>
-                          <w:pPr><w:tabs><w:tab w:val="right" w:pos="1800"/></w:tabs></w:pPr>{{runs}}
-                        </w:p></w:hdr>
+                        <w:hdr xmlns:w="{{WordprocessingNamespace}}">{{header}}</w:hdr>
                         """
                 });
                 using var package = OoxPackage.Open(input, default);

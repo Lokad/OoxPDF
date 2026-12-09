@@ -185,7 +185,8 @@ internal sealed partial class DocxReader
     private static (int RunIndex, string Alignment)? ReadHeaderMarginTabSource(XElement paragraph, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace;
-        if (paragraph.Name != w + "p" || paragraph.Parent?.Name != w + "hdr") return null;
+        if (paragraph.Name != w + "p" ||
+            DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false)?.Name != w + "hdr") return null;
         int runIndex = 0;
         (int RunIndex, string Alignment)? candidate = null;
         foreach (XElement run in paragraph.Elements())
