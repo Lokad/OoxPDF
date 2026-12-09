@@ -527,7 +527,7 @@ internal sealed partial class DocxReader
         if (anchor.Parent is not { } drawing || drawing.Parent is not { } run ||
             drawing.Name != w + "drawing" || run.Name != w + "r" ||
             DocxSourceXml.FindStoredSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
-            paragraph.Parent?.Name != w + "body" ||
+            DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false)?.Name != w + "body" ||
             !string.Equals(ReadAnchorReferenceToken(anchor.Element(wp + "positionV")), "paragraph", StringComparison.OrdinalIgnoreCase))
             return false;
 

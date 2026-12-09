@@ -1391,14 +1391,20 @@ internal static class DocxGlyphlessAnchorTests
                     new XElement(w + "sdt", new XElement(w + "sdtPr"), new XElement(w + "sdtContent")),
                 })
                 {
-                    drawingRun.AddBeforeSelf(wrapper);
-                    drawingRun.Remove();
-                    (wrapper.Element(w + "sdtContent") ?? wrapper).Add(drawingRun);
+                    CheckOwner(drawingRun, wrapper);
+                    if (wrapper.Name != w + "smartTag") CheckOwner(paragraph, wrapper);
+                }
+
+                void CheckOwner(XElement owner, XElement wrapper)
+                {
+                    owner.AddBeforeSelf(wrapper);
+                    owner.Remove();
+                    (wrapper.Element(w + "sdtContent") ?? wrapper).Add(owner);
                     var edited = Paint(6600);
-                    drawingRun.Remove();
-                    wrapper.ReplaceWith(drawingRun);
+                    owner.Remove();
+                    wrapper.ReplaceWith(owner);
                     TestAssert.True(expected.Select(page => page.Content).SequenceEqual(edited.Select(page => page.Content)),
-                        $"A stored {wrapper.Name.LocalName} preserves the picture and its paragraph continuation.");
+                        $"A stored {wrapper.Name.LocalName} preserves picture placement and continuation when it wraps {owner.Name.LocalName}.");
                     TestAssert.Equal(expected[1].Annotations.Single(), edited[1].Annotations.Single());
                     TestAssert.Equal(0, edited[0].Annotations.Count);
                 }
