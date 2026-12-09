@@ -5,7 +5,7 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed partial class DocxReader
 {
-    private sealed record DocxNoteReferenceSection(
+    private sealed record DocxBodySectionSettings(
         DocxDocumentSettings Settings, bool Footnotes, bool Endnotes);
 
     private sealed class DocxNoteReferenceCounters
@@ -13,7 +13,7 @@ internal sealed partial class DocxReader
         private readonly Dictionary<DocxRelatedStoryKind, int> _current = [];
         private readonly Dictionary<DocxRelatedStoryKind, int> _offsets = [];
 
-        public void EnterSection(DocxNoteReferenceSection section)
+        public void EnterSection(DocxBodySectionSettings section)
         {
             Enter(DocxRelatedStoryKind.Footnote, section.Footnotes, section.Settings.FootnoteReferenceSettings);
             Enter(DocxRelatedStoryKind.Endnote, section.Endnotes, section.Settings.EndnoteReferenceSettings);
@@ -46,11 +46,11 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static IReadOnlyDictionary<XElement, DocxNoteReferenceSection> ResolveSectionNoteReferenceSettings(
-        XDocument document, DocxDocumentSettings settings, DocxDocumentSettings fallback,
+    private static IReadOnlyDictionary<XElement, DocxBodySectionSettings> ResolveBodySectionSettings(
+        XDocument document, DocxDocumentSettings settings, DocxDocumentSettings fallback, DocxStyleSet styles,
         OoxPdfDocxMarkupMode markupMode, CancellationToken cancellationToken)
     {
-        var result = new Dictionary<XElement, DocxNoteReferenceSection>();
+        var result = new Dictionary<XElement, DocxBodySectionSettings>();
         var word = Ooxml.OoxNamespaces.WordprocessingNamespace;
         XName sectionName = word + "sectPr";
         XName sectionChangeName = word + "sectPrChange";
@@ -114,9 +114,11 @@ internal sealed partial class DocxReader
         bool endnotes = Admits("endnotePr", settings.EndnoteReferenceSettings);
         foreach ((XElement? start, XElement? properties) in sections)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (start is null) continue;
-            result.Add(start, new DocxNoteReferenceSection(settings with
+            result.Add(start, new DocxBodySectionSettings(settings with
             {
+                BodyCharacterMetrics = ReadBodyCharacterMetrics(properties, styles),
                 FootnoteReferenceSettings = footnotes ? Effective(properties, "footnotePr", settings.FootnoteReferenceSettings) : fallback.FootnoteReferenceSettings,
                 EndnoteReferenceSettings = endnotes ? Effective(properties, "endnotePr", settings.EndnoteReferenceSettings) : fallback.EndnoteReferenceSettings,
             }, footnotes, endnotes));

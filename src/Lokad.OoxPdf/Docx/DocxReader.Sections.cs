@@ -49,6 +49,29 @@ internal sealed partial class DocxReader
         };
     }
 
+    private static DocxBodyCharacterMetrics ReadBodyCharacterMetrics(XElement? section, DocxStyleSet styles)
+    {
+        XNamespace w = WordprocessingNamespace;
+        if ((string?)section?.Element(w + "textDirection")?.Attribute(w + "val") is not (null or "lrTb"))
+            return default;
+
+        XElement? grid = section?.Element(w + "docGrid");
+        string? kind = (string?)grid?.Attribute(w + "type");
+        if (kind is null or "default" or "lines")
+            return DocxBodyCharacterMetrics.Ordinary;
+        if (kind is not ("linesAndChars" or "snapToChars"))
+            return default;
+
+        string? spacing = (string?)grid?.Attribute(w + "charSpace");
+        int offset = 0;
+        if (spacing is not null && !int.TryParse(spacing, NumberStyles.Integer, CultureInfo.InvariantCulture, out offset))
+            return default;
+
+        const double characterSpaceUnitsPerPoint = 4096d;
+        double pitch = NormalCharacterFontSize(styles) + offset / characterSpaceUnitsPerPoint;
+        return pitch > 0d ? new(true, pitch) : default;
+    }
+
     private static IReadOnlyList<DocxSectionColumn> ReadSectionColumns(XElement? columns)
     {
         return columns

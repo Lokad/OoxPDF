@@ -57,8 +57,13 @@ internal sealed partial class DocxReader
         var inlineReferenceCounters = new DocxNoteReferenceCounters();
         DocxDocumentSettings authoredSettings = documentSettings;
         documentSettings = ResolveSingleSectionNoteReferenceSettings(document, documentSettings);
-        IReadOnlyDictionary<XElement, DocxNoteReferenceSection> noteSections = ResolveSectionNoteReferenceSettings(
-            document, authoredSettings, documentSettings, markupMode, cancellationToken);
+        IReadOnlyDictionary<XElement, DocxBodySectionSettings> sections = ResolveBodySectionSettings(
+            document, authoredSettings, documentSettings, styles, markupMode, cancellationToken);
+        if (sections.Count == 0 && document.Descendants(WordprocessingNamespace + "sectPr")
+                .All(section => ReadBodyCharacterMetrics(section, styles) == DocxBodyCharacterMetrics.Ordinary))
+        {
+            documentSettings = documentSettings with { BodyCharacterMetrics = DocxBodyCharacterMetrics.Ordinary };
+        }
         IEnumerable<XElement> bodyChildren = document.Descendants(WordprocessingNamespace + "body").Elements();
         bool followsOrdinarySeparator = false;
         (int Start, XElement Next)? hiddenMarkSequence = null;
@@ -72,10 +77,10 @@ internal sealed partial class DocxReader
             hiddenMarkSequence = null;
             bool canConsumeStyleSeparator = followsOrdinarySeparator;
             followsOrdinarySeparator = false;
-            if (noteSections.TryGetValue(element, out DocxNoteReferenceSection? noteSection))
+            if (sections.TryGetValue(element, out DocxBodySectionSettings? section))
             {
-                documentSettings = noteSection.Settings;
-                inlineReferenceCounters.EnterSection(noteSection);
+                documentSettings = section.Settings;
+                inlineReferenceCounters.EnterSection(section);
             }
             DocxRevisionInfo? inheritedRevision = scopedElement.Revision;
             if (element.Name == WordprocessingNamespace + "p")

@@ -412,9 +412,9 @@ internal sealed partial class DocxReader
             ? units : null;
     }
 
-    private static double NormalCharacterUnitPoints(DocxStyleSet styles) =>
-        (ResolveRunProperties(null, "Normal", null, styles, null, out _).SelectedFontSize
-            ?? DocxDefaults.UnstyledRunFontSizePoints) / 100d;
+    private static double NormalCharacterFontSize(DocxStyleSet styles) =>
+        ResolveRunProperties(null, "Normal", null, styles, null, out _).SelectedFontSize
+            ?? DocxDefaults.UnstyledRunFontSizePoints;
 
     private static DocxParagraphIndent ResolveInheritedCharacterStartIndent(DocxResolvedParagraphProperties direct,
         DocxResolvedParagraphProperties resolved, DocxStyleSet styles)
@@ -425,13 +425,31 @@ internal sealed partial class DocxReader
             return indent;
 
         if (resolved.StartCharacterUnits is int units && units > 0)
-            return indent with { CharacterLeftPoints = units * NormalCharacterUnitPoints(styles) };
+            return indent with { CharacterLeftPoints = units * NormalCharacterFontSize(styles) / 100d };
 
         // A zero character indent clears older character formatting. A twips
         // companion from an older character declaration is not a physical inset.
         return resolved.StartCharacterUnits is 0
             ? indent with { LeftPoints = resolved.IndependentTwipsStart.Points, LeftValue = resolved.IndependentTwipsStart.Value }
             : indent;
+    }
+
+    private static DocxParagraphIndent ResolveFirstLineCharacterIndent(XElement? properties, DocxParagraphIndent indent,
+        IReadOnlyList<DocxTextRun> runs, DocxBodyCharacterMetrics metrics, bool? snapToGrid)
+    {
+        XNamespace w = WordprocessingNamespace;
+        XElement? source = properties?.Element(w + "ind");
+        if (ReadNonNegativeIntAttribute(source, w + "firstLineChars") is not int units || units == 0 ||
+            indent.HangingPoints is not null || ReadNonNegativeIntAttribute(source, w + "hangingChars") is > 0 ||
+            (metrics.GridPitchPoints is not null && snapToGrid == false))
+        {
+            return indent;
+        }
+
+        double? pitch = metrics.GridPitchPoints ??
+            runs.FirstOrDefault(run => !run.EffectiveProperties.Hidden && !string.IsNullOrWhiteSpace(run.Text))
+                ?.EffectiveProperties.FontSize;
+        return pitch is > 0d ? indent with { FirstLinePoints = units * pitch.Value / 100d } : indent;
     }
 
     private static DocxParagraphIndent ResolveLegacyCharacterHangingIndent(XElement? properties,
@@ -450,7 +468,7 @@ internal sealed partial class DocxReader
             return indent;
         int? start = ReadNonNegativeIntAttribute(source, w + "startChars") ??
             ReadNonNegativeIntAttribute(source, w + "leftChars");
-        double pointsPerUnit = NormalCharacterUnitPoints(styles);
+        double pointsPerUnit = NormalCharacterFontSize(styles) / 100d;
         double hangingPoints = hanging * pointsPerUnit;
 
         // Word uses the character inset as the first-line origin with this paired twips fallback.

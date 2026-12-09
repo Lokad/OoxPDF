@@ -473,6 +473,14 @@ internal sealed partial class DocxReader
             _ => DocxParagraphSpacingMode.Collapse
         };
         bool useAdditiveSpacing = spacingMode == DocxParagraphSpacingMode.Additive;
+        DocxParagraphIndent indent = hasLegacyCharacterHanging ? resolvedParagraph.Indent
+            : ResolveInheritedCharacterStartIndent(directParagraph, resolvedParagraph, styles);
+        if (listLabel is null && documentSettings?.BodyCharacterMetrics is { IsKnown: true } characterMetrics)
+        {
+            indent = ResolveFirstLineCharacterIndent(paragraphProperties, indent, runs, characterMetrics,
+                resolvedParagraph.SnapToGrid);
+        }
+
         var result = new DocxParagraph(
             runs,
             images,
@@ -504,8 +512,7 @@ internal sealed partial class DocxReader
             IsolatedBoxBorder = !isContinuationFragment && !continuesAfterBreak &&
                 resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
                 ? ReadDoubleParagraphBox(paragraphProperties, styles.RunThemeColors) : null,
-            Indent = hasLegacyCharacterHanging ? resolvedParagraph.Indent
-                : ResolveInheritedCharacterStartIndent(directParagraph, resolvedParagraph, styles),
+            Indent = indent,
             DirectIndent = directIndent,
             TabStops = resolvedParagraph.TabStops,
             SuppressHangingIndentTab = isContinuationFragment || documentSettings?.SuppressHangingIndentTab == true,

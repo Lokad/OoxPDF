@@ -332,6 +332,64 @@ internal static class DocxTextSpacingTests
         TestAssert.True(Math.Abs((baselines[0] - baselines[1]) - 36d) < 0.01d, "Exact DOCX line height should advance the next paragraph by 36 points.");
     }
 
+    public static void DocxCharacterFirstLineIndentUsesOpeningSizeOrSectionGrid()
+    {
+        const string page = """
+            <w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>
+            """;
+        using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>",
+                """<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>""",
+                StringComparison.Ordinal),
+            ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+            ["word/_rels/document.xml.rels"] = """
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="Styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+                </Relationships>
+                """,
+            ["word/styles.xml"] = """
+                <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:sz w:val="18"/></w:rPr></w:style>
+                </w:styles>
+                """,
+            ["word/document.xml"] = $"""
+                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:body>
+                    <w:p><w:pPr><w:ind w:firstLineChars="200"/></w:pPr>
+                      <w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>Opening</w:t><w:br/><w:t>Following</w:t></w:r>
+                    </w:p>
+                    <w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/>{page}</w:sectPr></w:pPr></w:p>
+                    <w:p><w:pPr><w:ind w:firstLine="480" w:firstLineChars="200"/></w:pPr>
+                      <w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>Grid</w:t><w:br/><w:t>Continuation</w:t></w:r>
+                    </w:p>
+                    <w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/>{page}
+                      <w:docGrid w:type="linesAndChars" w:linePitch="320" w:charSpace="-2048"/>
+                    </w:sectPr></w:pPr></w:p>
+                    <w:p><w:pPr><w:ind w:firstLineChars="200"/></w:pPr><w:r><w:t>Restored</w:t></w:r></w:p>
+                    <w:p><w:pPr><w:ind w:firstLine="300" w:firstLineChars="0"/></w:pPr><w:r><w:t>Physical</w:t></w:r></w:p>
+                    <w:sectPr>{page}</w:sectPr>
+                  </w:body>
+                </w:document>
+                """
+        });
+        using var package = OoxPackage.Open(input, default);
+        var document = new DocxReader().Read(package, _ => { }, default, OoxPdfDocxMarkupMode.Final);
+        var pages = new DocxRenderer(new PortableRenderingTests.PinnedResolver(),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .RenderPagesAsync(document, _ => { }, default).ToBlockingEnumerable().ToArray();
+
+        TestAssert.Equal(3, pages.Length);
+        foreach (var (pageIndex, text, x) in new[]
+        {
+            (0, "Opening", 96f), (0, "Following", 72f), (1, "Grid", 89f),
+            (1, "Continuation", 72f), (2, "Restored", 90f), (2, "Physical", 87f)
+        })
+        {
+            TestAssert.Equal(x, PortableRenderingTests.ReadPaintedSourceLabel(pages[pageIndex], text)[0].Origin.X);
+        }
+    }
+
     public static void DocxLayoutStageAppliesParagraphIndentsToWrapping()
     {
         DocxParagraph indented = DocxTests.CreateDocxLayoutParagraph(

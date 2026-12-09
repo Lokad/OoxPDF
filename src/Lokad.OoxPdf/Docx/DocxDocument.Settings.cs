@@ -19,6 +19,7 @@ internal sealed record DocxDocumentSettings(
     public bool ShowBreaksInFrames { get; init; }
     public bool SuppressSpacingBeforeAfterPageBreak { get; init; }
     public bool UseAdditiveParagraphSpacing { get; init; }
+    internal DocxBodyCharacterMetrics BodyCharacterMetrics { get; init; }
     public bool GutterAtTop { get; init; }
     public string? MathFontFamily { get; init; }
     public string? MathParagraphAlignmentValue { get; init; }
@@ -31,6 +32,11 @@ internal sealed record DocxDocumentSettings(
 
     public static DocxDocumentSettings Empty { get; } = new(null, DocxRevisionViewSettings.Empty,
         DocxNoteReferenceSettings.Empty, DocxNoteReferenceSettings.Empty, null, null, HasCompatibilityMode: false);
+}
+
+internal readonly record struct DocxBodyCharacterMetrics(bool IsKnown, double? GridPitchPoints)
+{
+    internal static DocxBodyCharacterMetrics Ordinary { get; } = new(true, null);
 }
 
 internal sealed record DocxRevisionViewSettings(
