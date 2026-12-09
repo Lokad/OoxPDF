@@ -176,7 +176,7 @@ internal sealed partial class DocxReader
     private static PendingLegacyParagraphFrame? ReadLegacyTableFrame(XElement source, DocxTable table, int block, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace;
-        if (source.Parent?.Name != w + "body" ||
+        if (DocxSourceXml.FindStoredSourceOwner(source, token, inlineContent: false)?.Name != w + "body" ||
             table is not { LayoutValue: "fixed", HasFloatingPosition: false, Revisions.Count: 0,
                 Alignment: DocxTextAlignment.Left, HasExplicitGrid: true, ColumnWidthsPoints: [> 0d],
                 Rows: [{ IsHeader: false, Revisions.Count: 0, Cells: [var cell] }] } ||

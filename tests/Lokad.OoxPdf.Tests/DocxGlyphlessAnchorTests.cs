@@ -4111,7 +4111,10 @@ internal static class DocxGlyphlessAnchorTests
         foreach (var (mode, geometry) in Views())
         {
             var ordinary = Render(Table(null, null));
-            var framed = Render(Table(frame, inheritedHorizontalFrame));
+            string framedTable = Table(frame, inheritedHorizontalFrame);
+            var framed = Render(framedTable);
+            TestAssert.Equal(framed.Single().Content,
+                Render($"<w:customXml w:element=\"framedTable\">{framedTable}</w:customXml>").Single().Content);
             double top = 740d;
             var first = FindLabel(framed, "FrameRowFirst");
             var second = FindLabel(framed, "FrameRowSecond");
@@ -4184,6 +4187,8 @@ internal static class DocxGlyphlessAnchorTests
         foreach (var (mode, geometry) in Views())
         {
             var framed = Paint(Group(4000));
+            TestAssert.Equal(framed.Single().Content, Paint(Group(4000),
+                bodyTable: $"<w:sdt><w:sdtContent>{table}</w:sdtContent></w:sdt>").Single().Content);
             var shorter = Paint(Group(4000, finalMark: false));
             var anchor = FindLabel(framed, "BodyOwner");
             TestAssert.Equal(1, anchor.Page);
@@ -4215,8 +4220,9 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(FindLabel(framed, "LeftTableLabel"), FindLabel(rejectedMark, "LeftTableLabel"));
             TestAssert.Equal(2, SpaceOrigins(rejectedMark).Count(mark => mark.X == 72d));
 
-            PdfPage[] Paint(string body, string? picture = null) => Render(TestFixtures.WriteDocxInlinePng((picture ?? before) +
-                body + table + "<w:p/>" + Paragraph("BodyOwner"), TestFixtures.CreateRgbPng(1, 1, [255, 0, 0])), resolver, mode, geometry);
+            PdfPage[] Paint(string body, string? picture = null, string? bodyTable = null) =>
+                Render(TestFixtures.WriteDocxInlinePng((picture ?? before) + body + (bodyTable ?? table) +
+                    "<w:p/>" + Paragraph("BodyOwner"), TestFixtures.CreateRgbPng(1, 1, [255, 0, 0])), resolver, mode, geometry);
         }
 
         static string Group(int? x, bool finalMark = true)
