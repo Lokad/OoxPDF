@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using Lokad.OoxPdf.Docx;
+using Lokad.OoxPdf.Fonts;
 
 namespace Lokad.OoxPdf.Tests;
 
@@ -70,6 +72,39 @@ internal static class DocxNaturalBodyLineTests
         using var canceled = new CancellationTokenSource(); canceled.Cancel();
         TestAssert.Throws<OperationCanceledException>(() => new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
             .Create(document, new DocxTests.FamilyWidthTextMeasurer(), canceled.Token));
+    }
+
+    public static void DocxNaturalBodyLinesUseAgreedFontBoxesBelowTheFallback()
+    {
+        foreach (var (ascender, factor, expected) in new (ushort, double, double)[] {
+            (800, 1d, 10d), (800, 1.5d, 15d), (900, 1d, 11.5d)
+        })
+        {
+            byte[] bytes = TestFontBuilder.CreateTestFont();
+            var (offset, _) = TestFontBuilder.GetTableRange(bytes, "OS/2");
+            BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(offset + 74, 2), ascender);
+            BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(offset + 76, 2), 200);
+            var resolution = new FontFaceResolution("LineFace", "LineFace", new FontStyleKey(false, false),
+                new MemoryFontProgramSource("test:agreed-line-box", bytes), IsFallback: false);
+            var resolver = new DocxTests.SingleResolutionFontResolver(resolution);
+            var first = DocxTests.CreateDocxLayoutParagraph("A\nA\nA", fontSize: 10d) with
+            {
+                LineSpacingFactor = factor,
+                Spacing = DocxParagraphSpacing.Empty with { LineRuleValue = "auto" }
+            };
+            first = first with { Runs = [first.Runs[0] with { FontFamily = resolution.FamilyName }] };
+            var document = Document([first], 200d);
+            var measurer = DocxFontPlanTextMeasurer.CreateAsync(DocxFontPlan.Create(document, resolver, default),
+                resolution, default, resolver).GetAwaiter().GetResult();
+            var lines = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(document, measurer, default).Pages.Single().Items.OfType<DocxTextLineLayout>().ToArray();
+            TestAssert.Equal(3, lines.Length);
+            TestAssert.True(lines.All(line => line.LineHeight is double height && Math.Abs(height - expected) < .000001d),
+                "Agreement uses the measured advance and authored factor. Conflicting boxes keep the existing advance.");
+            TestAssert.True(lines.Zip(lines.Skip(1)).All(pair =>
+                Math.Abs(pair.First.BaselineY - pair.Second.BaselineY - expected) < .000001d),
+                "Page admission and painted baselines use the same advance.");
+        }
     }
 
     private static DocxParagraph Mixed(bool reverse, bool split)

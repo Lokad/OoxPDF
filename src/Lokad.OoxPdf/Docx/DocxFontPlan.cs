@@ -317,6 +317,42 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
         ResolveFont(run) is { HasTrueTypeOutlines: true, UnitsPerEm: > 0 } font &&
         FontCoverageFallback.IsFullyCovered(text, font, cancellationToken);
 
+    internal double? MeasureAgreedBodyLineHeight(IEnumerable<DocxTextSpan> spans, double fontSize, double currentHeight)
+    {
+        OpenTypeFont? lineFont = null;
+        double height = 0d;
+        foreach (var span in spans)
+        {
+            if (span.Text.Length == 0) continue;
+            if (span.StyleRun.EffectiveProperties.FontSize != fontSize ||
+                ResolveRun(span.StyleRun)?.Resolution is not { IsFallback: false } resolution ||
+                LoadFont(resolution) is not { UnitsPerEm: > 0 } font ||
+                lineFont is not null && !ReferenceEquals(lineFont, font))
+                return null;
+
+            if (lineFont is null)
+            {
+                var header = font.Hhea;
+                var os2 = font.Os2;
+                int horizontalBox = header.HorizontalAscender - header.HorizontalDescender + header.HorizontalLineGap;
+                int windowsBox = os2.WindowsAscender + os2.WindowsDescender;
+                int typographicBox = os2.TypographicAscender - os2.TypographicDescender + os2.TypographicLineGap;
+                // A measured Windows box and horizontal header can establish
+                // the same line advance, including below the fallback floor.
+                if ((os2.SelectionFlags & 0x80) != 0 || windowsBox <= 0 ||
+                    horizontalBox != windowsBox || typographicBox > horizontalBox)
+                    return null;
+                height = horizontalBox * fontSize / font.UnitsPerEm;
+                if (height >= currentHeight) return null;
+                lineFont = font;
+            }
+
+            if (!FontCoverageFallback.IsFullyCovered(span.Text, font, cancellationToken)) return null;
+        }
+
+        return lineFont is null ? null : height;
+    }
+
     public double MeasureText(DocxTextRun? run, string text, double fontSize)
     {
         cancellationToken.ThrowIfCancellationRequested();
