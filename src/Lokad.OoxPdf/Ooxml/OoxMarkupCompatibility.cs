@@ -358,9 +358,26 @@ internal static class OoxMarkupCompatibility
         // uses the ordinary markup-compatibility choice and fallback rules.
         using var elements = choice.Elements().GetEnumerator();
         if (!elements.MoveNext()) return false;
-        XElement offset = elements.Current;
-        return !elements.MoveNext() && IsWordAnchorPercentageOffset(offset, owner, parentOf) &&
-            OoxXml.TryParsePercentage(offset.Value, out _);
+        XElement payload = elements.Current;
+        if (elements.MoveNext()) return false;
+        if (IsWordAnchorPercentageOffset(payload, owner, parentOf))
+            return OoxXml.TryParsePercentage(payload.Value, out _);
+
+        XNamespace wp = OoxNamespaces.WordprocessingDrawingNamespace, a = OoxNamespaces.DrawingNamespace;
+        XNamespace wps = OoxNamespaces.WordprocessingShapeNamespace;
+        if (owner?.Name != wp + "anchor" || owner.Element(wp + "wrapNone") is null ||
+            payload.Elements().Take(2).ToArray() is not [var offset] ||
+            !IsWordAnchorPercentageOffset(offset, payload, _ => owner) ||
+            !OoxXml.TryParsePercentage(offset.Value, out _))
+            return false;
+
+        // Word can wrap the whole axis in AlternateContent. Recognize this
+        // form for its unwrapped rectangles while preserving other fallbacks.
+        var shape = owner.Element(a + "graphic")?.Element(a + "graphicData")?.Element(wps + "wsp");
+        var properties = shape?.Element(wps + "spPr");
+        return shape is not null && shape.Element(wps + "txbx") is null &&
+            (string?)properties?.Element(a + "prstGeom")?.Attribute("prst") == "rect" &&
+            properties?.Element(a + "solidFill") is not null && properties.Element(a + "ln")?.Element(a + "noFill") is not null;
     }
 
     private static bool IsOwnedExtensionChoice(XElement choice, XElement? owner, Func<XElement, XElement?> parentOf,

@@ -652,14 +652,14 @@ internal sealed partial class DocxLayoutEngine
 
             // Foreground paint uses the ordinary anchor frame and adds no
             // exclusion or line height. Require a fully placed owner.
-            if (drawing is { IsBodyForegroundRectangle: true, Revisions.Count: 0 } &&
-                paragraphSpacingScale == 1d && hasBodyParagraphOwner &&
-                sourceBlock is { AnchorTextLine: {
-                    AppliedBeforeSpacing: 0d, ParagraphBeforeSpacing: 0d } ownerLine } foregroundOwner &&
-                foregroundOwner.FirstPageIndex == foregroundOwner.LastPageIndex &&
-                foregroundOwner.VerticalBottom == ownerLine.BaselineY &&
-                DocxInlineLineGeometry.HasTextOrMath(ownerLine) &&
-                DocxInlineLineGeometry.TryGetExactBodyLineBox(ownerLine, out _) &&
+            if (drawing.Revisions.Count == 0 && paragraphSpacingScale == 1d && hasBodyParagraphOwner &&
+                (drawing.AnchorAlignmentEffectExtentPoints is not null ||
+                 drawing.IsBodyForegroundRectangle && sourceBlock is { AnchorTextLine: {
+                     AppliedBeforeSpacing: 0d, ParagraphBeforeSpacing: 0d } ownerLine } foregroundOwner &&
+                 foregroundOwner.FirstPageIndex == foregroundOwner.LastPageIndex &&
+                 foregroundOwner.VerticalBottom == ownerLine.BaselineY &&
+                 DocxInlineLineGeometry.HasTextOrMath(ownerLine) &&
+                 DocxInlineLineGeometry.TryGetExactBodyLineBox(ownerLine, out _)) &&
                 anchorPage is not null && layouts[i] is { PlacedX: >= 0d and double rectangleX, PlacedTop: double rectangleTop,
                     ExtentWidthPoints: > 0d and double rectangleWidth, ExtentHeightPoints: > 0d and double rectangleHeight } &&
                 rectangleX + rectangleWidth <= anchorPage.Width && rectangleTop <= anchorPage.Height &&
@@ -1511,6 +1511,12 @@ internal sealed partial class DocxLayoutEngine
         double? extentHeight = ReadEmuPoints(drawing.ExtentCyValue);
         double? horizontalOffset = horizontalAbsoluteOffset ?? horizontalReference?.Size * drawing.HorizontalOffsetFraction;
         double? verticalOffset = simplePosition?.Y ?? ResolveAnchorOffset(verticalReference, drawing.VerticalOffsetValue, drawing.VerticalOffsetFraction);
+        var alignmentEffects = drawing.AnchorAlignmentEffectExtentPoints;
+        if (alignmentEffects is not null)
+        {
+            if (drawing.HorizontalOffsetFraction is { } fractionX) horizontalOffset = horizontalReference?.Size * fractionX;
+            if (drawing.VerticalOffsetFraction is { } fractionY) verticalOffset = verticalReference?.Size * fractionY;
+        }
         double? distanceTop = ReadEmuPoints(drawing.DistanceTopValue);
         double? distanceBottom = ReadEmuPoints(drawing.DistanceBottomValue);
         double? distanceLeft = ReadEmuPoints(drawing.DistanceLeftValue);
@@ -1536,8 +1542,13 @@ internal sealed partial class DocxLayoutEngine
             // The one measured line supplies both the wrapping extent and the paint viewport.
             extentWidth = lineWidth;
         }
-        DocxAnchorPlacement horizontalPlacement = ResolveHorizontalPlacement(horizontalReference, extentWidth,
+        double? alignmentWidth = alignmentEffects is { } horizontalEffects && !string.IsNullOrEmpty(horizontalAlign)
+            ? extentWidth + horizontalEffects.Left + horizontalEffects.Right : extentWidth;
+        DocxAnchorPlacement horizontalPlacement = ResolveHorizontalPlacement(horizontalReference, alignmentWidth,
             horizontalAlign, horizontalOffset);
+        if (alignmentEffects is { } xEffects &&
+            (horizontalPlacement.Source == DocxAnchorPlacementSource.Align || drawing.HorizontalOffsetFraction is not null))
+            horizontalPlacement = horizontalPlacement with { Position = horizontalPlacement.Position + xEffects.Left };
         if (drawing.IsLegacyParagraphFrame && extentHeight is null && textBoxLayout is { ContentHeight: > 0d } legacyFrame)
         {
             var (_, topInset, _, bottomInset) = ResolveTextBoxContentInsets(drawing);
@@ -1561,7 +1572,14 @@ internal sealed partial class DocxLayoutEngine
             verticalPlacement = aligned;
         }
         else
-            verticalPlacement = ResolveVerticalPlacement(verticalReference, extentHeight, verticalAlign, verticalOffset);
+        {
+            double? alignmentHeight = alignmentEffects is { } verticalEffects && !string.IsNullOrEmpty(verticalAlign)
+                ? extentHeight + verticalEffects.Top + verticalEffects.Bottom : extentHeight;
+            verticalPlacement = ResolveVerticalPlacement(verticalReference, alignmentHeight, verticalAlign, verticalOffset);
+            if (alignmentEffects is { } yEffects &&
+                (verticalPlacement.Source == DocxAnchorPlacementSource.Align || drawing.VerticalOffsetFraction is not null))
+                verticalPlacement = verticalPlacement with { Position = verticalPlacement.Position - yEffects.Top };
+        }
         double? placedX = horizontalPlacement.Position;
         double? placedTop = verticalPlacement.Position;
         bool wrapsText = drawing.WrapKind is DocxFloatingWrapKind.Square or DocxFloatingWrapKind.Tight

@@ -1831,6 +1831,7 @@ internal sealed partial class DocxRenderer
                     (drawing.PlacedX is null || drawing.PlacedTop is null) ||
                     (drawing.Drawing.IsBodyWrapRectangle || drawing.Drawing.IsBodyOwnerWrapRectangle || drawing.Drawing.IsFixedBodyWrapRectangle ||
                         drawing.Drawing.IsBodyForegroundRectangle || drawing.Drawing.IsHiddenBodyAnchorRectangle ||
+                        drawing.Drawing.AnchorAlignmentEffectExtentPoints is not null ||
                         drawing.Drawing.IsHiddenCellAnchorRectangle ||
                         drawing.Drawing.IsCellBackgroundRectangle) && !drawing.AdmittedBodyRectangle ||
                     drawing.Drawing.IsCellSquareWrapRectangle && !drawing.AdmittedCellSquareWrapRectangle))

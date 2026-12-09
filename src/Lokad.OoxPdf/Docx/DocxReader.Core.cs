@@ -720,6 +720,9 @@ internal sealed partial class DocxReader
             HorizontalOffsetFraction = ReadPercentageOffset(positionH),
             VerticalOffsetFraction = ReadPercentageOffset(positionV),
             WrapEffectExtentPoints = effectExtent.GetValueOrDefault(),
+            AnchorAlignmentEffectExtentPoints = bodyFill is not null && bodyRectangleFrame == WrapRectangleFrame.UnwrappedBody
+                ? ReadEffectExtent(anchor.Element(WordprocessingDrawingNamespace + "effectExtent")).GetValueOrDefault()
+                : null,
             HasFullImageContour = HasFullImageContour(anchor, wrap),
             LayoutBlockIndex = layoutBlockIndex,
             ParagraphOwner = anchor.Annotation<DocxParagraphDrawingOwner>(),
@@ -764,7 +767,7 @@ internal sealed partial class DocxReader
     // payload on its existing textbox path.
     private enum WrapRectangleFrame
     {
-        Header, BodyParagraph, BodyParagraphOwner, BodyParagraphOwnerPair, BodyForeground, FixedBody, Cell,
+        Header, BodyParagraph, BodyParagraphOwner, BodyParagraphOwnerPair, BodyForeground, FixedBody, UnwrappedBody, Cell,
         HiddenBodyParagraph, HiddenCellParagraph, CellBackground
     }
 
@@ -796,6 +799,9 @@ internal sealed partial class DocxReader
                 WrapRectangleFrame.BodyParagraphOwner,
             _ => WrapRectangleFrame.BodyParagraph
         };
+        RgbColor? fill = ReadPlainWrapFill(anchor, frame, themeColors, token);
+        if (fill is not null || anchor.Element(wp + "wrapNone") is null) return fill;
+        frame = WrapRectangleFrame.UnwrappedBody;
         return ReadPlainWrapFill(anchor, frame, themeColors, token);
     }
 
@@ -869,6 +875,7 @@ internal sealed partial class DocxReader
         bool bodyForeground = frame == WrapRectangleFrame.BodyForeground;
         bool hiddenOwner = frame is WrapRectangleFrame.HiddenBodyParagraph or WrapRectangleFrame.HiddenCellParagraph;
         bool fixedBody = frame == WrapRectangleFrame.FixedBody;
+        bool unwrappedBody = frame == WrapRectangleFrame.UnwrappedBody;
         bool cellBackground = frame == WrapRectangleFrame.CellBackground;
         bool cell = frame is WrapRectangleFrame.Cell or WrapRectangleFrame.HiddenCellParagraph or WrapRectangleFrame.CellBackground;
         if (anchor.Parent is not { } drawing || drawing.Name != w + "drawing" ||
@@ -922,11 +929,13 @@ internal sealed partial class DocxReader
                 IsOffset(horizontal, "page") && IsOffset(vertical, "paragraph") &&
                 OoxBoolean.IsTrue((string?)anchor.Attribute("layoutInCell")) && IsDirectBodyCell() &&
                 ReadOnOff(owner.Parent?.Parent?.Element(w + "trPr")?.Element(w + "tblHeader")) != true,
+            WrapRectangleFrame.UnwrappedBody => (HasAlignedOrPercentageAxis(horizontal) || HasAlignedOrPercentageAxis(vertical)) &&
+                CanPlaceUnwrappedAxis(horizontal, horizontalAxis: true) && CanPlaceUnwrappedAxis(vertical, horizontalAxis: false),
             _ => (IsOffset(horizontal, "page") || IsOffset(horizontal, "margin")) &&
                 (IsOffset(vertical, "page") || IsOffset(vertical, "margin")) && square
         };
         if (!wrapsInFrame) return null;
-        if (body && (!wrapsOwner && !bodyForeground && !cell && !hiddenOwner && (owner.ElementsAfterSelf().FirstOrDefault() is not { } following || following.Name != w + "p" ||
+        if (body && (!wrapsOwner && !bodyForeground && !cell && !hiddenOwner && !unwrappedBody && (owner.ElementsAfterSelf().FirstOrDefault() is not { } following || following.Name != w + "p" ||
                 BlocksPlainRectangleForBidi(following)) ||
             BlocksPlainRectangleForBidi(owner) ||
             anchor.Element(wp + "effectExtent") is { } anchorEffect && ReadEffectExtent(anchorEffect) is null ||
@@ -934,7 +943,7 @@ internal sealed partial class DocxReader
             ReadEffectExtent(wrapEffect) is null ||
             cell && anchor.Element(wp + "wrapSquare")?.Element(wp + "effectExtent") is { } squareEffect &&
             ReadEffectExtent(squareEffect) is null)) return null;
-        if (ReadPlainWpsRectangle(anchor, themeColors, fixedBody, wrapsOwner || bodyForeground || cell || hiddenOwner,
+        if (ReadPlainWpsRectangle(anchor, themeColors, fixedBody, wrapsOwner || bodyForeground || cell || hiddenOwner || unwrappedBody,
                 out bool hasUnsupportedEffects) is not { } rectangle || hasUnsupportedEffects)
             return null;
         var (ownerShape, opaqueFill) = rectangle;
@@ -944,6 +953,23 @@ internal sealed partial class DocxReader
                     child.Name != wps + "cNvSpPr") || anchor.Elements().Count(child => child.Name.Namespace == wp &&
                     child.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal)) != 1)) return null;
         return opaqueFill;
+
+        bool HasAlignedOrPercentageAxis(XElement? position) =>
+            OoxXml.TrimXmlToken((string?)position?.Element(wp + "align")) is not null || ReadPercentageOffset(position) is not null;
+
+        bool CanPlaceUnwrappedAxis(XElement? position, bool horizontalAxis)
+        {
+            string? reference = ReadAnchorReferenceToken(position);
+            if (horizontalAxis ? reference is not ("page" or "margin" or "column") :
+                reference is not ("page" or "margin" or "paragraph"))
+                return false;
+            string? align = OoxXml.TrimXmlToken((string?)position?.Element(wp + "align"));
+            if (align is not null)
+                return horizontalAxis ? align is "left" or "center" or "right" or "inside" or "outside" :
+                    align is "top" or "center" or "bottom";
+            return ReadPercentageOffset(position) is not null ||
+                OoxUnits.ReadCoordinateEmus((string?)position?.Element(wp + "posOffset")) is not null;
+        }
 
         bool IsHiddenRectangleCarrier() =>
             owner!.Element(w + "pPr") is { } properties &&

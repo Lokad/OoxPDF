@@ -2887,6 +2887,39 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxUnwrappedBodyRectanglesAlignTheirEffectBounds()
+    {
+        const string horizontal = """<wp:positionH relativeFrom="margin"><wp:posOffset>0</wp:posOffset></wp:positionH>""";
+        const string right = """<wp:positionH relativeFrom="margin"><wp:align>right</wp:align></wp:positionH>""";
+        string percent = $"""
+            <mc:AlternateContent xmlns:mc="{OoxNamespaces.MarkupCompatibilityNamespace}" xmlns:wp14="{OoxNamespaces.Office2010WordDrawingNamespace}">
+              <mc:Choice Requires="wp14"><wp:positionH relativeFrom="margin"><wp14:pctPosHOffset>25000</wp14:pctPosHOffset></wp:positionH></mc:Choice>
+              <mc:Fallback>{horizontal}</mc:Fallback>
+            </mc:AlternateContent>
+            """;
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            string spacing = RectangleOwnerSpacing(12);
+            string shape = OwnerRectangle(24, false, "<wp:wrapNone/>")
+                .Replace("<wp:wrapNone/>", """<wp:effectExtent l="127000" t="127000" r="127000" b="127000"/><wp:wrapNone/>""",
+                    StringComparison.Ordinal);
+            string body = $"""
+                <w:p><w:pPr>{spacing}</w:pPr>{shape.Replace(horizontal, right, StringComparison.Ordinal)}</w:p>
+                <w:p><w:pPr>{spacing}</w:pPr>{shape.Replace(horizontal, percent, StringComparison.Ordinal)}</w:p>
+                {Paragraph("Following label", spacing)}
+                """;
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var pages = RenderFrameBody(body, 15840, resolver, mode, geometry, diagnosticSink: diagnostics.Add);
+            var positions = Regex.Matches(pages.Single().Content, @"(?m)^(\d+) [\d.]+ 144 24 re f$")
+                .Select(match => match.Groups[1].Value).ToArray();
+            TestAssert.True(positions.SequenceEqual(new[] { "422", "181" }),
+                "The aligned edge and the percentage position both account for the authored effect extent.");
+            TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                "Both placed rectangles have supported anchor positions.");
+        }
+    }
+
     public static void DocxHiddenMarkRectangleKeepsItsFrameWithoutConsumingAFlowLine()
     {
         const string shapePaint = "396 720 100 24 re f";
