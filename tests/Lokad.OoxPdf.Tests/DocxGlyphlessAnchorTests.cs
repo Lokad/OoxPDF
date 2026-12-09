@@ -6197,8 +6197,11 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(ordinary.Single().Content, Render(24).Single().Content);
             TestAssert.Equal(ordinary.Single().Content, Render(48, squareWidth: 492).Single().Content);
             TestAssert.Equal(Render(grid: 10400).Single().Content, Render(48, grid: 10400).Single().Content);
-            TestAssert.Equal(wrapped.Single().Content, Render(48, blockControl: true).Single().Content);
-            TestAssert.Equal(ordinary.Single().Content, Render(48, squareWidth: 492, blockControl: true).Single().Content);
+            foreach (string boundary in new[] { "paragraph", "cell", "row", "table" })
+            {
+                TestAssert.Equal(wrapped.Single().Content, Render(48, storedBoundary: boundary).Single().Content);
+                TestAssert.Equal(ordinary.Single().Content, Render(48, squareWidth: 492, storedBoundary: boundary).Single().Content);
+            }
 
             const string permissionStart = """<w:permStart w:id="901" w:edGrp="everyone"/>""";
             const string permissionEnd = """<w:permEnd w:id="901"/>""";
@@ -6212,7 +6215,7 @@ internal static class DocxGlyphlessAnchorTests
                 Render(48, beforeRectangle: commentStart, afterRectangle: commentEnd).Single().Content);
 
             PdfPage[] Render(int? height = null, int grid = 10800, int squareWidth = 48,
-                string beforeRectangle = "", string afterRectangle = "", bool joinOwnerText = false, bool blockControl = false)
+                string beforeRectangle = "", string afterRectangle = "", bool joinOwnerText = false, string? storedBoundary = null)
             {
                 string spacing = RectangleOwnerSpacing(12);
                 string rectangle = height is not int extent ? string.Empty :
@@ -6230,19 +6233,25 @@ internal static class DocxGlyphlessAnchorTests
                     ownerText = "";
                 }
                 string owner = $"<w:p><w:pPr>{spacing}</w:pPr>{beforeRectangle}{rectangle}{afterRectangle}{ownerText}</w:p>";
-                if (blockControl) owner = StoredRectangleOwner(owner);
-                string body = $"""
+                string cell = $"""
+                    <w:tc><w:tcPr><w:tcW w:w="{grid}" w:type="dxa"/></w:tcPr>
+                      {Paragraph("First cell line", spacing)}
+                      {Wrap("paragraph", owner)}
+                      {Paragraph("Third cell line", spacing)}
+                    </w:tc>
+                    """;
+                string row = $"<w:tr>{Wrap("cell", cell)}</w:tr>";
+                string table = $"""
                     <w:tbl><w:tblPr><w:tblW w:w="{grid}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
                       <w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
                       </w:tblPr><w:tblGrid><w:gridCol w:w="{grid}"/></w:tblGrid>
-                      <w:tr><w:tc><w:tcPr><w:tcW w:w="{grid}" w:type="dxa"/></w:tcPr>
-                        {Paragraph("First cell line", spacing)}
-                        {owner}
-                        {Paragraph("Third cell line", spacing)}
-                      </w:tc></w:tr></w:tbl>
-                    {Paragraph("After table", spacing)}
+                      {Wrap("row", row)}
+                    </w:tbl>
                     """;
+                string body = Wrap("table", table) + Paragraph("After table", spacing);
                 return RenderFrameBody(body, 15840, resolver, mode, geometry);
+
+                string Wrap(string boundary, string content) => boundary == storedBoundary ? StoredRectangleOwner(content) : content;
             }
         }
     }

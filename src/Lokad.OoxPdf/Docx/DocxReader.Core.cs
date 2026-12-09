@@ -1009,7 +1009,17 @@ internal sealed partial class DocxReader
 
         // Markup compatibility has already selected and projected the active
         // run payload. Admit only the opening drawing in a direct body cell.
-        bool IsDirectBodyCell() => container?.Parent?.Parent?.Parent?.Name == w + "body";
+        bool IsDirectBodyCell()
+        {
+            var row = CellStructureParent(container!);
+            if (row?.Name != w + "tr") return false;
+            var table = CellStructureParent(row);
+            return table?.Name == w + "tbl" && CellStructureParent(table)?.Name == w + "body";
+
+            // A square uses the measured cell, row and table through stored content.
+            XElement? CellStructureParent(XElement element) => frame == WrapRectangleFrame.Cell
+                ? DocxSourceXml.FindInlineSourceOwner(element, token) : element.Parent;
+        }
 
         bool IsOnlyCellParagraph() =>
             container!.Elements().Where(child => child.Name != w + "tcPr").Take(2).ToArray() is [var paragraph] &&
