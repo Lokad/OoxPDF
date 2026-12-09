@@ -212,6 +212,7 @@
   ],
   "docx-static-token-wrapping": [
     "DocxStaticTokenWrappingMatchesBodyAcrossZeroAndTinyInsets",
+    "=DocxKanaWrapKeepsSmallKanaWithThePrecedingCharacter",
     "DocxLayoutStageWrapsStaticHeaderLines",
     "DocxLayoutStageOwnsSelectedStaticHeaderFooterLines",
     "DocxStaticHeaderMixedSizePitchTransitionsScaleWithPrintScale",
@@ -2792,6 +2793,7 @@
   ],
   "docx-natural-body-lines": [
     "DocxNaturalBodyLines",
+    "=DocxCharacterFirstLineIndentUsesOpeningSizeOrSectionGrid",
     "=DocxTerminalAutoLeadingDoesNotDisplaceTextClearOfThePageMargin",
     "DocxBodyMixedSizePitchTransitionsScaleWithPrintScale",
     "DocxBodyExactFirstBaselineFollowsOfficeRatio",
@@ -19471,6 +19473,8 @@
     "=DocxTopBottomBodyRectangleKeepsItsOwnLineOnTheAdmittedPage",
     "=DocxTopBottomBodyRectangleAtOwnerBottomClearsFollowingParagraph",
     "=DocxForegroundBodyRectangleKeepsItsOwnerAndFollowingLine",
+    "=DocxUnwrappedBodyRectanglesAlignTheirEffectBounds",
+    "=DocxUnwrappedBodyRectanglesUseParagraphTopForFacingVerticalAlignment",
     "=DocxOpeningBodyRectanglesWrapTheSameParagraphTogether",
     "=DocxDropCapUsesItsAuthoredBaselineAndSharesBodyWrap",
     "=DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap",
@@ -20339,6 +20343,7 @@
   ],
   "docx-mixed-column-flow": [
     "=DocxColumnRelativeLegacyFrameKeepsSixLinesTogetherAndWrapsFollower",
+    "=DocxSequentialColumnsRetainSpaceBeforeOnlyInMidSheetBand",
     "=DocxBalancedColumnsKeepIncomingColumnBreakMarks",
     "DocxPositionedHeaderTablesClearColumnsAndKeepBodyInkOnTheSheet",
     "DocxPositionedFooterTablesReserveCoveredColumnsAndLetTextResume",
