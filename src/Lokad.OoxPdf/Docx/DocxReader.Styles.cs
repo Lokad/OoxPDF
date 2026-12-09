@@ -400,6 +400,38 @@ internal sealed partial class DocxReader
             (string?)indent?.Attribute(hanging));
     }
 
+    private static DocxParagraphIndent ResolveLegacyCharacterHangingIndent(XElement? properties,
+        DocxParagraphIndent indent, DocxStyleSet styles)
+    {
+        const string twipsFallback = "31680";
+        if (OoxXml.TrimXmlToken(indent.LeftValue) != twipsFallback ||
+            OoxXml.TrimXmlToken(indent.FirstLineValue) != twipsFallback)
+        {
+            return indent;
+        }
+
+        XNamespace w = WordprocessingNamespace;
+        XElement? source = properties?.Element(w + "ind");
+        if (source is null || ReadNonNegativeIntAttribute(source, w + "hangingChars") is not int hanging || hanging == 0)
+            return indent;
+        int? start = ReadNonNegativeIntAttribute(source, w + "startChars") ??
+            ReadNonNegativeIntAttribute(source, w + "leftChars");
+        double pointsPerUnit = (ResolveRunProperties(null, "Normal", null, styles, null, out _).SelectedFontSize
+            ?? DocxDefaults.UnstyledRunFontSizePoints) / 100d;
+        double hangingPoints = hanging * pointsPerUnit;
+
+        // Word uses the character inset as the first-line origin with this paired twips fallback.
+        // Store the continuation origin and hanging distance for the shared paragraph layout.
+        return indent with
+        {
+            LeftPoints = (start ?? 0) * pointsPerUnit + hangingPoints,
+            FirstLinePoints = null,
+            FirstLineValue = null,
+            HangingPoints = hangingPoints,
+            HangingValue = (string?)source.Attribute(w + "hangingChars")
+        };
+    }
+
     private static string? ReadAlignmentValue(XElement? properties)
     {
         return (string?)properties

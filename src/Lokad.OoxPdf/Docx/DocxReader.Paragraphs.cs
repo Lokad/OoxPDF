@@ -40,6 +40,10 @@ internal sealed partial class DocxReader
         string? authoredParagraphStyleId = ReadParagraphStyleId(paragraphProperties);
         string? paragraphStyleId = ReadEffectiveParagraphStyleId(paragraphProperties, styles);
         DocxResolvedParagraphProperties directParagraph = ReadParagraphProperties(paragraphProperties, styles.RunThemeColors);
+        directParagraph = directParagraph with
+        {
+            Indent = ResolveLegacyCharacterHangingIndent(paragraphProperties, directParagraph.Indent, styles)
+        };
         DocxResolvedParagraphProperties resolvedParagraph = ResolveParagraphProperties(
             directParagraph,
             paragraphStyleId,

@@ -1318,6 +1318,65 @@ internal static partial class DocxNumberingTests
         TestAssert.True(diagnostics.Any(d => d.Id == "DOCX_NUMBERING_INDENT" && d.PartName == "/word/numbering.xml"), "Numbering diagnostics should point to numbering.xml.");
     }
 
+    public static void DocxLegacyCharacterHangingIndentKeepsBothLinesOnTheSheet()
+    {
+        foreach (var (mode, geometry) in new[]
+        {
+            (OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout),
+            (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+        })
+        {
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>",
+                    """<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>""",
+                    StringComparison.Ordinal),
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = """
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+                    </Relationships>
+                    """,
+                ["word/styles.xml"] = """
+                    <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:sz w:val="18"/></w:rPr></w:style>
+                    </w:styles>
+                    """,
+                ["word/document.xml"] = """
+                    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                      <w:body>
+                        <w:p><w:pPr><w:ind w:left="31680" w:firstLine="31680" w:hangingChars="400"/></w:pPr>
+                          <w:r><w:t>First</w:t><w:br/><w:t>Second</w:t></w:r>
+                        </w:p>
+                        <w:p><w:pPr><w:ind w:left="31680" w:leftChars="100" w:firstLine="31680" w:hangingChars="1100"/></w:pPr>
+                          <w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>Third</w:t><w:br/><w:t>Fourth</w:t></w:r>
+                        </w:p>
+                        <w:p><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
+                          <w:r><w:t>Fifth</w:t><w:br/><w:t>Sixth</w:t></w:r>
+                        </w:p>
+                        <w:sectPr>
+                          <w:pgSz w:w="12240" w:h="15840"/>
+                          <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>
+                        </w:sectPr>
+                      </w:body>
+                    </w:document>
+                    """
+            });
+            using var package = OoxPackage.Open(input, default);
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var document = new DocxReader().Read(package, diagnostics.Add, default, mode);
+            var page = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry)
+                .RenderPagesAsync(document, diagnostics.Add, default).ToBlockingEnumerable().Single();
+            foreach (var (text, x) in new[] { ("First", 72f), ("Second", 108f), ("Third", 81f), ("Fourth", 180f),
+                                            ("Fifth", 90f), ("Sixth", 108f) })
+            {
+                TestAssert.Equal(x, PortableRenderingTests.ReadPaintedSourceLabel(page, text)[0].Origin.X);
+            }
+            TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != "DOCX_CLIPPED_BODY_TEXT"),
+                "All authored lines should remain on the sheet.");
+        }
+    }
+
     public static void DocxSupportedNumberingLeftHangingTabsDoNotEmitIndentDiagnostic() =>
         AssertSupportedNumberingIndent("""w:hanging="360" """, 720, 90f, 108f);
 
