@@ -50,7 +50,20 @@ internal sealed record DocxFloatingDrawing(
     public string? EffectiveHorizontalRelativeFromValue => SimplePositionPoints.HasValue ? "page" : OoxXml.TrimXmlToken(HorizontalRelativeFromValue);
     public string? EffectiveVerticalRelativeFromValue => SimplePositionPoints.HasValue ? "page" : OoxXml.TrimXmlToken(VerticalRelativeFromValue);
     public string? EffectiveHorizontalAlignValue => SimplePositionPoints.HasValue ? null : OoxXml.TrimXmlToken(HorizontalAlignValue);
-    public string? EffectiveVerticalAlignValue => SimplePositionPoints.HasValue ? null : OoxXml.TrimXmlToken(VerticalAlignValue);
+    public string? EffectiveVerticalAlignValue
+    {
+        get
+        {
+            if (SimplePositionPoints.HasValue) return null;
+            string? alignment = OoxXml.TrimXmlToken(VerticalAlignValue);
+            return AnchorAlignmentEffectExtentPoints.HasValue
+                ? ResolveUnwrappedVerticalAlignment(EffectiveVerticalRelativeFromValue, alignment) : alignment;
+        }
+    }
+
+    // Both facing alignments use the paragraph's top for an unwrapped body rectangle.
+    internal static string? ResolveUnwrappedVerticalAlignment(string? reference, string? alignment) =>
+        reference == "paragraph" && alignment is ("inside" or "outside") ? "top" : alignment;
 
     public static bool SupportsFacingPageHorizontalAlignment(string? reference) => reference is "page" or "margin" or "column";
 

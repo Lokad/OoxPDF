@@ -2920,6 +2920,31 @@ internal static class DocxGlyphlessAnchorTests
         }
     }
 
+    public static void DocxUnwrappedBodyRectanglesUseParagraphTopForFacingVerticalAlignment()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            string top = Paint("top", "paragraph");
+            TestAssert.Contains("144 24 re f", top);
+            TestAssert.Equal(top, Paint("inside", "paragraph"));
+            TestAssert.Equal(top, Paint("outside", "paragraph"));
+            TestAssert.True(!Paint("inside", "page").Contains("144 24 re f", StringComparison.Ordinal),
+                "Page-relative alignment still needs its own reference geometry.");
+
+            string Paint(string alignment, string relativeFrom)
+            {
+                string shape = OwnerRectangle(24, false, "<wp:wrapNone/>")
+                    .Replace("""relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset>""",
+                        $"""relativeFrom="{relativeFrom}"><wp:align>{alignment}</wp:align>""", StringComparison.Ordinal);
+                string body = Paragraph("Before owner", RectangleOwnerSpacing(12)) +
+                    $"<w:p><w:pPr>{RectangleOwnerSpacing(96)}</w:pPr><w:r><w:t>Owner</w:t></w:r>{shape}</w:p>" +
+                    Paragraph("After owner", RectangleOwnerSpacing(12));
+                return RenderFrameBody(body, 15840, resolver, mode, geometry).Single().Content;
+            }
+        }
+    }
+
     public static void DocxHiddenMarkRectangleKeepsItsFrameWithoutConsumingAFlowLine()
     {
         const string shapePaint = "396 720 100 24 re f";
