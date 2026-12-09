@@ -501,7 +501,8 @@ internal sealed partial class DocxReader
             Shading = resolvedParagraph.Shading,
             HasParagraphBorders = resolvedParagraph.BorderDeclarations != 0,
             TextBoxTopBorder = !isContinuationFragment && !continuesAfterBreak && resolvedParagraph.BorderDeclarations == 1 &&
-                paragraph.Parent?.Name == WordprocessingNamespace + "txbxContent"
+                DocxSourceXml.FindStoredSourceOwner(paragraph, cancellationToken, inlineContent: false)?.Name ==
+                    WordprocessingNamespace + "txbxContent"
                 ? ReadIsolatedParagraphEdge(paragraphProperties, "top", styles.RunThemeColors) : null,
             BottomBorder = !isContinuationFragment && !continuesAfterBreak && resolvedParagraph.BorderDeclarations == 1 &&
                 (paragraph.Parent?.Name == WordprocessingNamespace + "body" ||

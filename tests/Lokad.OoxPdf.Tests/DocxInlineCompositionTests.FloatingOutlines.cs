@@ -542,6 +542,7 @@ internal static partial class DocxInlineCompositionTests
                 "The rule extends past both sides of the text while its children keep the original viewport.");
             TestAssert.Equal(1, ruled.Content.AsSpan().Count(rule));
             TestAssert.Equal(ruled.Content, Render(hasRule: true, explicitNoAutofit: false).Content);
+            TestAssert.Equal(ruled.Content, Render(hasRule: true, stored: true).Content);
             TestAssert.Equal(Render(hasRule: false, topInset: 38100).Content, Render(hasRule: true, topInset: 38100).Content);
 
             var control = DocxCommentsTests.ReadEmbeddedGlyphTextShows(before);
@@ -556,9 +557,13 @@ internal static partial class DocxInlineCompositionTests
                     "The complete textbox story moves below the nominal one-point rule and its eleven-point gap.");
             }
 
-            PdfPage Render(bool hasRule, bool explicitNoAutofit = true, int topInset = 0)
+            PdfPage Render(bool hasRule, bool explicitNoAutofit = true, int topInset = 0, bool stored = false)
             {
                 string border = hasRule ? """<w:pBdr><w:top w:val="single" w:sz="8" w:space="11" w:color="FF0000"/></w:pBdr>""" : "";
+                string opening = $"""
+                    <w:p><w:pPr>{border}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>OPEN</w:t></w:r></w:p>
+                    """;
+                if (stored) opening = $"""<w:customXml w:element="paragraph">{opening}</w:customXml>""";
                 using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
                 {
                     ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
@@ -576,7 +581,7 @@ internal static partial class DocxInlineCompositionTests
                               <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
                                 <wps:wsp><wps:spPr><a:prstGeom prst="rect"/><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>
                                 <wps:txbx><w:txbxContent>
-                                  <w:p><w:pPr>{{border}}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>OPEN</w:t></w:r></w:p>
+                                  {{opening}}
                                   <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>AFTER</w:t></w:r></w:p>
                                 </w:txbxContent></wps:txbx>
                                 <wps:bodyPr lIns="0" tIns="{{topInset.ToString(CultureInfo.InvariantCulture)}}" rIns="0" bIns="0">{{(explicitNoAutofit ? "<a:noAutofit/>" : "")}}</wps:bodyPr></wps:wsp>
