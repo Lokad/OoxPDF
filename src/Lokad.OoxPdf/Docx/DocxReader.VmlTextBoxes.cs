@@ -77,12 +77,15 @@ internal sealed partial class DocxReader
         content = null!;
         drawing = null!;
         XNamespace w = WordprocessingNamespace, v = VmlNamespace, w10 = "urn:schemas-microsoft-com:office:word";
-        if (DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false)?.Name != w + "body" ||
+        if (paragraph.Elements().FirstOrDefault(child => child.Name != w + "pPr") is not { } payload ||
+            DocxSourceXml.FindSingleStoredInlineRun(payload, token) is not { } run ||
+            run.Element(w + "pict") is not { } pict ||
+            DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false)?.Name != w + "body" ||
             paragraph.Element(w + "pPr")?.Elements().Any(property => property.Name != w + "jc") == true ||
-            paragraph.Elements().Where(child => child.Name != w + "pPr").Take(2).ToArray() is not [var run] ||
-            run.Name != w + "r" || run.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
-            run.Elements().Take(2).ToArray() is not [var pict] ||
-            pict.Name != w + "pict" || pict.Elements().Take(3).ToArray() is not [var type, var shape] ||
+            payload.ElementsAfterSelf().Any(child => child.Name != w + "pPr") ||
+            run.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration) ||
+            run.Elements().Any(child => child != pict) ||
+            pict.Elements().Take(3).ToArray() is not [var type, var shape] ||
             shape.Name != v + "shape" || (string?)shape.Attribute("type") is not { } reference || !IsStockVmlTextBoxType(pict, reference) ||
             type.Elements(v + "stroke").Any(stroke => stroke.HasElements || stroke.Attributes().Any(attribute =>
                 !attribute.IsNamespaceDeclaration && (attribute.Name != "joinstyle" || attribute.Value != "miter"))) ||

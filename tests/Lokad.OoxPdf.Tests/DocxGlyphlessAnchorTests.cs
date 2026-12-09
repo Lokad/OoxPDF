@@ -1654,6 +1654,7 @@ internal static class DocxGlyphlessAnchorTests
             PdfPage inlinePage = Render(ordinary, resolver, mode, geometry).Single();
             TestAssert.Equal(expected.Content, actual.Content);
             TestAssert.Equal(actual.Content, Render(Document(inline, frame, storeOwner: true), resolver, mode, geometry).Single().Content);
+            TestAssert.Equal(actual.Content, Render(Document(inline, frame, storeRun: true), resolver, mode, geometry).Single().Content);
             TestAssert.Equal(actual.Content, Render(Document(inline, keepOff + frame), resolver, mode, geometry).Single().Content);
             foreach (string unsupportedKeep in new[] { "<w:keepNext/>", """<w:keepNext w:val="invalid"/>""", keepOff + keepOff })
             {
@@ -1676,11 +1677,17 @@ internal static class DocxGlyphlessAnchorTests
                     resolver, mode, geometry).Single().Content);
             TestAssert.Equal(Render(unframedMixed, resolver, mode, geometry).Single().Content,
                 Render(mixed, resolver, mode, geometry).Single().Content);
+            const string secondRun = "<w:r><w:t>Separate caption</w:t></w:r>";
+            TestAssert.Equal(Render(Document(inline, storeRun: true, extraParagraphContent: secondRun), resolver, mode, geometry).Single().Content,
+                Render(Document(inline, frame, storeRun: true, extraParagraphContent: secondRun), resolver, mode, geometry).Single().Content);
         }
 
-        static string Document(string drawing, string frame = "", string following = "", string extraRunContent = "", bool storeOwner = false)
+        static string Document(string drawing, string frame = "", string following = "", string extraRunContent = "",
+            bool storeOwner = false, bool storeRun = false, string extraParagraphContent = "")
         {
-            string owner = $"<w:p><w:pPr>{frame}</w:pPr><w:r><w:drawing>{drawing}</w:drawing>{extraRunContent}</w:r></w:p>";
+            string content = $"<w:r><w:drawing>{drawing}</w:drawing>{extraRunContent}</w:r>{extraParagraphContent}";
+            if (storeRun) content = $"<w:sdt><w:sdtContent>{content}</w:sdtContent></w:sdt>";
+            string owner = $"<w:p><w:pPr>{frame}</w:pPr>{content}</w:p>";
             if (storeOwner) owner = $"<w:sdt><w:sdtContent>{owner}</w:sdtContent></w:sdt>";
             return TestFixtures.WriteDocxInlinePng($"""
                 {owner}
@@ -5167,6 +5174,19 @@ internal static class DocxGlyphlessAnchorTests
                 TestAssert.Equal(placed.Content, Paint(mode, geometry).Content);
                 mark.Remove();
                 wrapper.ReplaceWith(mark);
+                run.ReplaceWith(wrapper);
+                XElement payload = wrapper.Element(w + "sdtContent") ?? wrapper;
+                payload.Add(run);
+                TestAssert.Equal(placed.Content, Paint(mode, geometry).Content);
+                XElement extra = new(w + "r", new XElement(w + "t", "MORE TEXT"));
+                payload.Add(extra);
+                PdfPage mixed = Paint(mode, geometry);
+                TestAssert.True(!mixed.Content.Contains("0.91 0.941 0.98 rg", StringComparison.Ordinal) &&
+                    Lines(mixed).Any(line => line.Text.Contains("MORE TEXT", StringComparison.Ordinal)),
+                    "A second authored run keeps the text and the conservative textbox fallback.");
+                extra.Remove();
+                run.Remove();
+                wrapper.ReplaceWith(run);
             }
             foreach (XElement owner in new[] { run, box })
             {

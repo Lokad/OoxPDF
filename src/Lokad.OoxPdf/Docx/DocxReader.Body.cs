@@ -270,8 +270,7 @@ internal sealed partial class DocxReader
                 bool canTrackLegacyFrame = (canPlaceFramedPicture || pendingLegacyFrame is not null ||
                     pendingLegacyTableFrame is not null) &&
                     comments is null && inheritedRevision is null && flowFields.Count == 0;
-                bool canTrackVmlTextBox = element.Element(WordprocessingNamespace + "r")?.Element(WordprocessingNamespace + "pict") is not null &&
-                    comments is null && inheritedRevision is null && leadingBookmarks is not { Count: > 0 } &&
+                bool canTrackVmlTextBox = comments is null && inheritedRevision is null && leadingBookmarks is not { Count: > 0 } &&
                     flowFields.Count == 0 && !canConsumeStyleSeparator && FindMergePredecessor(elements, mergeDeletedMarks) is null;
                 DocxParagraph? paragraph = ReadParagraph(element, styles, numbering, numberingCounters, package, relationships, tableCellStyle: null, inlineReferenceCounters: inlineReferenceCounters, documentSettings: documentSettings, inheritedRevision: inheritedRevision, markupMode: markupMode, cancellationToken: cancellationToken,
                     leadingBookmarks: leadingBookmarks, flowFields: flowFields, retainUnmatchedCommentStarts: projectCommentSelections,
@@ -475,8 +474,8 @@ internal sealed partial class DocxReader
         if (DocxSourceXml.FindStoredSourceOwner(source, token, inlineContent: false) is not { } body ||
             body.Name != WordprocessingNamespace + "body" ||
             source.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is not { } frame ||
-            source.Elements().Take(3).ToArray() is not [var properties, var run] || properties != frame.Parent ||
-            run.Name != WordprocessingNamespace + "r" ||
+            source.Elements().Take(3).ToArray() is not [var properties, var owner] || properties != frame.Parent ||
+            DocxSourceXml.FindSingleStoredInlineRun(owner, token) is not { } run ||
             paragraph is not { Runs.Count: 0, ParagraphMarkRun.Text.Length: 0, Revisions.Count: 0,
                 BookmarkAnchors.Count: 0, CommentRanges.Count: 0, FieldReferences.Count: 0, InlineReferences.Count: 0,
                 Hyperlinks.Count: 0, ListLabel: null, Shading: null, HasDeletedParagraphMark: false } ||

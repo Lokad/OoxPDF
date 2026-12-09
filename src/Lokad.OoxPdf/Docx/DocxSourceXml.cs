@@ -349,6 +349,18 @@ internal static class DocxSourceXml
     public static bool IsInlineContentContainer(XElement element) =>
         IsTransparentInlineContainer(element) || IsDirectionalInlineContainer(element);
 
+    public static XElement? FindSingleStoredInlineRun(XElement candidate, CancellationToken token)
+    {
+        while (IsTransparentInlineContainer(candidate))
+        {
+            token.ThrowIfCancellationRequested();
+            if (StoredChildren(candidate, inlineSdtBoundaries: true).Take(2).ToArray() is not [var payload])
+                return null;
+            candidate = payload;
+        }
+        return candidate.Name == WordprocessingNamespace + "r" ? candidate : null;
+    }
+
     public static bool IsTextWrappingBreak(XElement element) =>
         element.Name == WordprocessingNamespace + "cr" ||
         element.Name == WordprocessingNamespace + "br" &&
