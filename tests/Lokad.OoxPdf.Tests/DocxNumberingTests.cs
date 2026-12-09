@@ -1377,6 +1377,74 @@ internal static partial class DocxNumberingTests
         }
     }
 
+    public static void DocxInheritedCharacterIndentShiftsListAndPreservesPhysicalFallback()
+    {
+        using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+        {
+            ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", """
+                <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+                <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
+                </Types>
+                """, StringComparison.Ordinal),
+            ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+            ["word/_rels/document.xml.rels"] = """
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                  <Relationship Id="Styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+                  <Relationship Id="Numbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+                </Relationships>
+                """,
+            ["word/styles.xml"] = """
+                <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:sz w:val="18"/></w:rPr></w:style>
+                  <w:style w:type="paragraph" w:styleId="Physical"><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="240"/></w:pPr></w:style>
+                  <w:style w:type="paragraph" w:styleId="Character">
+                    <w:basedOn w:val="Physical"/><w:pPr><w:ind w:left="2409" w:leftChars="400"/></w:pPr>
+                    <w:rPr><w:sz w:val="24"/></w:rPr>
+                  </w:style>
+                </w:styles>
+                """,
+            ["word/numbering.xml"] = """
+                <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0">
+                    <w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/>
+                    <w:pPr><w:ind w:left="300" w:hanging="300"/></w:pPr>
+                  </w:lvl></w:abstractNum>
+                  <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+                </w:numbering>
+                """,
+            ["word/document.xml"] = """
+                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:body>
+                    <w:p><w:pPr><w:pStyle w:val="Character"/></w:pPr><w:r><w:t>Style</w:t></w:r></w:p>
+                    <w:p><w:pPr><w:pStyle w:val="Character"/><w:ind w:leftChars="0"/></w:pPr>
+                      <w:r><w:t>Physical</w:t></w:r>
+                    </w:p>
+                    <w:p><w:pPr><w:pStyle w:val="Character"/><w:numPr><w:numId w:val="1"/></w:numPr><w:ind w:leftChars="0"/></w:pPr>
+                      <w:r><w:t>Cancelled</w:t></w:r>
+                    </w:p>
+                    <w:p><w:pPr><w:pStyle w:val="Character"/><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>
+                      <w:r><w:t>Shifted</w:t><w:br/><w:t>Wrapped</w:t><w:br w:type="page"/><w:t>Continued</w:t></w:r>
+                    </w:p>
+                    <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>
+                  </w:body>
+                </w:document>
+                """
+        });
+        using var package = OoxPackage.Open(input, default);
+        var document = new DocxReader().Read(package, _ => { }, default, OoxPdfDocxMarkupMode.Final);
+        var pages = new DocxRenderer(new PortableRenderingTests.PinnedResolver(),
+            OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+            .RenderPagesAsync(document, _ => { }, default).ToBlockingEnumerable().ToArray();
+
+        TestAssert.Equal(2, pages.Length);
+        foreach (var (text, x) in new[] { ("Style", 108f), ("Physical", 84f), ("1.", 72f), ("Cancelled", 87f),
+                                        ("2.", 108f), ("Shifted", 123f), ("Wrapped", 123f) })
+        {
+            TestAssert.Equal(x, PortableRenderingTests.ReadPaintedSourceLabel(pages[0], text)[0].Origin.X);
+        }
+        TestAssert.Equal(123f, PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "Continued")[0].Origin.X);
+    }
+
     public static void DocxSupportedNumberingLeftHangingTabsDoNotEmitIndentDiagnostic() =>
         AssertSupportedNumberingIndent("""w:hanging="360" """, 720, 90f, 108f);
 

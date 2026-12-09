@@ -888,6 +888,7 @@ internal sealed partial class DocxReader
             {
                 LeftPoints = left.Points,
                 LeftValue = left.Value,
+                CharacterLeftPoints = null,
                 RightPoints = right.Points,
                 RightValue = right.Value,
                 FirstLinePoints = null, FirstLineValue = null,

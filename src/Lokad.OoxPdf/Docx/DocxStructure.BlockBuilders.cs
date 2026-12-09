@@ -71,7 +71,7 @@ internal sealed partial record DocxStructureSnapshot
             WidowControl = effective.KeepRules.WidowControl,
             WordWrap = effective.WordWrap,
             WordWrapValue = effective.WordWrapValue,
-            ParagraphIndentLeftPoints = effective.Indent.LeftPoints,
+            ParagraphIndentLeftPoints = paragraph.ResolveLeftIndent(numberingIndent: null).Points,
             ParagraphIndentRightPoints = effective.Indent.RightPoints,
             ParagraphIndentFirstLinePoints = effective.Indent.FirstLinePoints,
             ParagraphIndentHangingPoints = effective.Indent.HangingPoints,

@@ -119,8 +119,17 @@ internal sealed record DocxParagraph(
     public DocxTextRun? ParagraphMarkRun { get; init; }
 
     public (double? Points, string? Value) ResolveLeftIndent(DocxNumberingIndent? numberingIndent)
-        => ResolveIndentSide(DirectIndent.LeftPoints is not null, Indent.LeftPoints, Indent.LeftValue,
+    {
+        if (Indent.CharacterLeftPoints is double characterOffset)
+        {
+            // The inherited character offset shifts the list marker and body
+            // together. The level still supplies its physical hanging inset.
+            return (characterOffset + (numberingIndent?.LeftPoints ?? 0d), null);
+        }
+
+        return ResolveIndentSide(DirectIndent.LeftPoints is not null, Indent.LeftPoints, Indent.LeftValue,
             numberingIndent?.LeftPoints, numberingIndent?.LeftValue);
+    }
 
     public (double? Points, string? Value) ResolveRightIndent(DocxNumberingIndent? numberingIndent)
         => ResolveIndentSide(DirectIndent.RightPoints is not null, Indent.RightPoints, Indent.RightValue,
@@ -488,6 +497,7 @@ internal sealed record DocxParagraphIndent(
     string? HangingValue)
 {
     public static DocxParagraphIndent Empty { get; } = new(null, null, null, null, null, null, null, null);
+    public double? CharacterLeftPoints { get; init; }
     public bool HasFirstLineIndent => FirstLinePoints is not null || HangingPoints is not null ||
         FirstLineValue is not null || HangingValue is not null;
 

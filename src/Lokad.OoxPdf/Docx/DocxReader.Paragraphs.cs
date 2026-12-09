@@ -40,10 +40,9 @@ internal sealed partial class DocxReader
         string? authoredParagraphStyleId = ReadParagraphStyleId(paragraphProperties);
         string? paragraphStyleId = ReadEffectiveParagraphStyleId(paragraphProperties, styles);
         DocxResolvedParagraphProperties directParagraph = ReadParagraphProperties(paragraphProperties, styles.RunThemeColors);
-        directParagraph = directParagraph with
-        {
-            Indent = ResolveLegacyCharacterHangingIndent(paragraphProperties, directParagraph.Indent, styles)
-        };
+        DocxParagraphIndent directIndent = ResolveLegacyCharacterHangingIndent(paragraphProperties, directParagraph.Indent, styles);
+        bool hasLegacyCharacterHanging = !ReferenceEquals(directIndent, directParagraph.Indent);
+        directParagraph = directParagraph with { Indent = directIndent };
         DocxResolvedParagraphProperties resolvedParagraph = ResolveParagraphProperties(
             directParagraph,
             paragraphStyleId,
@@ -505,8 +504,9 @@ internal sealed partial class DocxReader
             IsolatedBoxBorder = !isContinuationFragment && !continuesAfterBreak &&
                 resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
                 ? ReadDoubleParagraphBox(paragraphProperties, styles.RunThemeColors) : null,
-            Indent = resolvedParagraph.Indent,
-            DirectIndent = directParagraph.Indent,
+            Indent = hasLegacyCharacterHanging ? resolvedParagraph.Indent
+                : ResolveInheritedCharacterStartIndent(directParagraph, resolvedParagraph, styles),
+            DirectIndent = directIndent,
             TabStops = resolvedParagraph.TabStops,
             SuppressHangingIndentTab = isContinuationFragment || documentSettings?.SuppressHangingIndentTab == true,
             SnapToGrid = resolvedParagraph.SnapToGrid,

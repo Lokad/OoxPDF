@@ -962,7 +962,7 @@ internal sealed partial class DocxLayoutEngine
     private static double GetParagraphFirstLineIndentOffset(DocxParagraph paragraph, double fixedScale)
     {
         DocxParagraphIndent indent = paragraph.EffectiveProperties.Indent;
-        double left = indent.LeftPoints ?? 0d;
+        double left = paragraph.ResolveLeftIndent(numberingIndent: null).Points ?? 0d;
         double firstLine = indent.FirstLinePoints ?? 0d;
         double hanging = indent.HangingPoints ?? 0d;
         return Math.Max(0d, left + firstLine - hanging) * fixedScale;

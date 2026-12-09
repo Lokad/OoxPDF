@@ -313,6 +313,7 @@ internal sealed partial class DocxReader
             ReadOnOff(properties?.Element(WordprocessingNamespace + "keepLines")),
             ReadOnOff(properties?.Element(WordprocessingNamespace + "widowControl")));
         DocxParagraphIndent indent = ReadParagraphIndent(properties);
+        int? startCharacters = ReadStartCharacterIndent(properties);
         IReadOnlyList<DocxTabStop> tabStops = ReadParagraphTabStops(properties);
         XElement? snapToGrid = properties?.Element(WordprocessingNamespace + "snapToGrid");
         XElement? pageBreakBefore = properties?.Element(WordprocessingNamespace + "pageBreakBefore");
@@ -338,6 +339,8 @@ internal sealed partial class DocxReader
             (string?)wordWrap?.Attribute(WordprocessingNamespace + "val"))
         {
             RightToLeft = ReadOnOff(properties?.Element(WordprocessingNamespace + "bidi")),
+            StartCharacterUnits = startCharacters,
+            IndependentTwipsStart = startCharacters is null or 0 ? (indent.LeftPoints, indent.LeftValue) : default,
             BorderDeclarations = properties?.Element(WordprocessingNamespace + "pBdr") is null ? 0 : 1,
             NumberingId = OoxXml.NormalizeDecimalId((string?)numbering?.Element(WordprocessingNamespace + "numId")?.Attribute(WordprocessingNamespace + "val")),
             // Paragraph styles select their associated abstract level through
@@ -400,6 +403,37 @@ internal sealed partial class DocxReader
             (string?)indent?.Attribute(hanging));
     }
 
+    private static int? ReadStartCharacterIndent(XElement? properties)
+    {
+        XNamespace w = WordprocessingNamespace;
+        XElement? indent = properties?.Element(w + "ind");
+        XAttribute? characters = indent?.Attribute(w + "startChars") ?? indent?.Attribute(w + "leftChars");
+        return int.TryParse((string?)characters, NumberStyles.Integer, CultureInfo.InvariantCulture, out int units)
+            ? units : null;
+    }
+
+    private static double NormalCharacterUnitPoints(DocxStyleSet styles) =>
+        (ResolveRunProperties(null, "Normal", null, styles, null, out _).SelectedFontSize
+            ?? DocxDefaults.UnstyledRunFontSizePoints) / 100d;
+
+    private static DocxParagraphIndent ResolveInheritedCharacterStartIndent(DocxResolvedParagraphProperties direct,
+        DocxResolvedParagraphProperties resolved, DocxStyleSet styles)
+    {
+        DocxParagraphIndent indent = resolved.Indent;
+        // Direct nonzero character-unit indents retain their existing handling.
+        if (direct.StartCharacterUnits is not (null or 0))
+            return indent;
+
+        if (resolved.StartCharacterUnits is int units && units > 0)
+            return indent with { CharacterLeftPoints = units * NormalCharacterUnitPoints(styles) };
+
+        // A zero character indent clears older character formatting. A twips
+        // companion from an older character declaration is not a physical inset.
+        return resolved.StartCharacterUnits is 0
+            ? indent with { LeftPoints = resolved.IndependentTwipsStart.Points, LeftValue = resolved.IndependentTwipsStart.Value }
+            : indent;
+    }
+
     private static DocxParagraphIndent ResolveLegacyCharacterHangingIndent(XElement? properties,
         DocxParagraphIndent indent, DocxStyleSet styles)
     {
@@ -416,8 +450,7 @@ internal sealed partial class DocxReader
             return indent;
         int? start = ReadNonNegativeIntAttribute(source, w + "startChars") ??
             ReadNonNegativeIntAttribute(source, w + "leftChars");
-        double pointsPerUnit = (ResolveRunProperties(null, "Normal", null, styles, null, out _).SelectedFontSize
-            ?? DocxDefaults.UnstyledRunFontSizePoints) / 100d;
+        double pointsPerUnit = NormalCharacterUnitPoints(styles);
         double hangingPoints = hanging * pointsPerUnit;
 
         // Word uses the character inset as the first-line origin with this paired twips fallback.
@@ -727,6 +760,8 @@ internal sealed partial class DocxReader
         string? WordWrapValue)
     {
         public bool? RightToLeft { get; init; }
+        public int? StartCharacterUnits { get; init; }
+        public (double? Points, string? Value) IndependentTwipsStart { get; init; }
         public string? NumberingId { get; init; }
         public int? NumberingLevel { get; init; }
         public DocxParagraphShading? Shading { get; init; }
@@ -756,6 +791,9 @@ internal sealed partial class DocxReader
                 Shading = other.Shading ?? Shading,
                 BorderDeclarations = BorderDeclarations + other.BorderDeclarations,
                 RightToLeft = other.RightToLeft ?? RightToLeft,
+                StartCharacterUnits = other.StartCharacterUnits ?? StartCharacterUnits,
+                IndependentTwipsStart = other.IndependentTwipsStart.Points is not null
+                    ? other.IndependentTwipsStart : IndependentTwipsStart,
                 NumberingId = other.NumberingId ?? NumberingId,
                 NumberingLevel = other.NumberingLevel ?? NumberingLevel
             };
