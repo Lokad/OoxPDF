@@ -439,7 +439,7 @@ internal sealed partial class DocxReader
                 anchor.Parent is { Parent: { } run } carrier)
             {
                 if (IsHiddenDrawingRun(run, styles)) continue;
-                if (run.Parent?.Parent is { } fieldOwner &&
+                if (DocxSourceXml.FindFieldFlowOwner(run) is { } fieldOwner &&
                     (fieldDrawingOwners ??= new(ReferenceEqualityComparer.Instance)).Add(fieldOwner))
                 {
                     fieldDrawings ??= new(ReferenceEqualityComparer.Instance);
@@ -811,7 +811,7 @@ internal sealed partial class DocxReader
         if (anchor.Element(wp + "wrapSquare") is null ||
             anchor.Parent?.Parent is not { } run || run.Name != w + "r" ||
             DocxSourceXml.FindInlineSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
-            paragraph.Parent?.Name != w + "body") return false;
+            DocxSourceXml.FindInlineSourceOwner(paragraph, token)?.Name != w + "body") return false;
 
         // The first anchor keeps its single-shape path. The pair owns exactly
         // two consecutive opening drawings in stored paragraph order.
@@ -882,9 +882,10 @@ internal sealed partial class DocxReader
             drawing.Parent is not { } run || run.Name != w + "r") return null;
         var owner = DocxSourceXml.FindInlineSourceOwner(run, token);
         if (owner?.Name != w + "p") return null;
-        // Unwrapped rectangles use the measured body block. Stored content wrappers
-        // do not change that owner or add wrapping relationships with other blocks.
-        var container = unwrappedBody ? DocxSourceXml.FindInlineSourceOwner(owner, token) : owner.Parent;
+        // These rectangles resolve their source through the measured body paragraph.
+        // Frames that inspect adjacent XML blocks still require a direct parent.
+        bool usesBodyParagraphOwner = unwrappedBody || wrapsOwner || bodyForeground;
+        var container = usesBodyParagraphOwner ? DocxSourceXml.FindInlineSourceOwner(owner, token) : owner.Parent;
         if (container?.Name != w + (cell ? "tc" : body ? "body" : "hdr") ||
             !cellBackground && !IsAbsentOrFalseDrawingFlag(anchor.Attribute("behindDoc")) ||
             !IsAbsentOrFalseDrawingFlag(anchor.Attribute("simplePos")) ||

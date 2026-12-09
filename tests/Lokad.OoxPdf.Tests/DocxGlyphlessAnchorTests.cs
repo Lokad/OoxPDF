@@ -2591,6 +2591,8 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(1, margin.Length);
             TestAssert.True(Regex.IsMatch(margin[0].Content, @"(?m)^156 60 144 6 re f\b"),
                 "A margin-relative rectangle retains its authored horizontal offset and starts at the owner line's bottom.");
+            TestAssert.Equal(margin[0].Content,
+                Render(6, horizontalReference: "margin", horizontalOffset: 120, blockControl: true).Single().Content);
             TestAssert.Equal(FindLabel(ordinary, "Owner label"), FindLabel(margin, "Owner label"));
             TestAssert.Equal(FindLabel(fitting, "Following label"), FindLabel(margin, "Following label"));
             TestAssert.Equal(ordinary.Single().Content,
@@ -2612,12 +2614,13 @@ internal static class DocxGlyphlessAnchorTests
                 "Oversized follower ink rejects the reservation and retains the original paragraph flow.");
 
             PdfPage[] Render(int? height, int offset = 12, bool keep = false, bool tallFollower = false,
-                string horizontalReference = "column", int horizontalOffset = 0)
+                string horizontalReference = "column", int horizontalOffset = 0, bool blockControl = false)
             {
                 string anchor = height is int extent ? OwnerRectangle(extent, false, horizontalReference: horizontalReference,
                     verticalOffset: offset, horizontalOffset: horizontalOffset) : string.Empty;
                 string keepProperties = keep ? "<w:keepNext/>" + RectangleOwnerSpacing(12) : RectangleOwnerSpacing(12);
                 string owner = $"<w:p><w:pPr>{keepProperties}</w:pPr>{anchor}<w:r><w:t>Owner label</w:t></w:r></w:p>";
+                if (blockControl) owner = StoredRectangleOwner(owner);
                 string followerStyle = tallFollower ? """<w:rPr><w:sz w:val="72"/></w:rPr>""" : string.Empty;
                 string following = $"""
                     <w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>
@@ -2728,6 +2731,7 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(156d, lines[1].First().X);
             TestAssert.Equal(36d, lines[2].First().X);
             TestAssert.Equal(12d, lines[0].Key - lines[1].Key);
+            TestAssert.Equal(placed.Content, Render(left + right, blockControl: true).Content);
 
             const string bookmarkStart = """<w:bookmarkStart w:id="913" w:name="BetweenOpeningDrawings"/>""";
             const string bookmarkEnd = """<w:bookmarkEnd w:id="913"/>""";
@@ -2815,13 +2819,14 @@ internal static class DocxGlyphlessAnchorTests
                 DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true, honorActualText: false)
                     .Select(show => (show.Text, show.X, show.Y, show.Size));
 
-            PdfPage Render(string opening, string? content = null)
-                => RenderBody(opening, content ?? $"<w:r><w:t>{text}</w:t></w:r>").Single();
+            PdfPage Render(string opening, string? content = null, bool blockControl = false)
+                => RenderBody(opening, content ?? $"<w:r><w:t>{text}</w:t></w:r>", blockControl: blockControl).Single();
 
-            PdfPage[] RenderBody(string opening, string content, string after = "")
+            PdfPage[] RenderBody(string opening, string content, string after = "", bool blockControl = false)
             {
                 diagnostics.Clear();
                 string owner = $"<w:p><w:pPr>{RectangleOwnerSpacing(12)}</w:pPr>{opening}{content}</w:p>";
+                if (blockControl) owner = StoredRectangleOwner(owner);
                 return RenderFrameBody(owner + after, 15840, resolver, mode, geometry, diagnosticSink: diagnostics.Add);
             }
         }
@@ -2844,6 +2849,7 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(1, Regex.Matches(content, Regex.Escape(fill)).Count);
             TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != unsupported),
                 "A painted foreground rectangle does not report an unsupported drawing.");
+            TestAssert.Equal(content, Render(anchor, blockControl: true).Single().Content);
             foreach (string label in new[] { "Earlier line", "Owner label", "Following label" })
                 TestAssert.Equal(FindLabel(ordinary, label), FindLabel(placed, label));
 
@@ -2877,11 +2883,24 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(ordinary.Single().Content, outside.Single().Content);
             TestAssert.Equal(1, diagnostics.Count(diagnostic => diagnostic.Id == unsupported));
 
-            PdfPage[] Render(string drawing, string ownerText = "<w:r><w:t>Owner label</w:t></w:r>")
+            var fieldControl = Render("", blockControl: true, fieldBeforeOwner: true).Single().Content;
+            TestAssert.Equal(fieldControl, Render(anchor, blockControl: true, fieldBeforeOwner: true).Single().Content);
+
+            PdfPage[] Render(string drawing, string ownerText = "<w:r><w:t>Owner label</w:t></w:r>",
+                bool blockControl = false, bool fieldBeforeOwner = false)
             {
                 string spacing = RectangleOwnerSpacing(12);
-                string owner = $"<w:p><w:pPr>{spacing}</w:pPr>{drawing}{ownerText}</w:p>";
-                return RenderFrameBody(Paragraph("Earlier line", spacing) + owner + Paragraph("Following label", spacing),
+                const string fieldStart = """
+                    <w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r>
+                    <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+                    """;
+                const string fieldEnd = """<w:r><w:fldChar w:fldCharType="end"/></w:r>""";
+                string earlier = fieldBeforeOwner
+                    ? $"<w:p><w:pPr>{spacing}</w:pPr><w:r><w:t>Earlier line</w:t></w:r>{fieldStart}</w:p>"
+                    : Paragraph("Earlier line", spacing);
+                string owner = $"<w:p><w:pPr>{spacing}</w:pPr>{drawing}{(fieldBeforeOwner ? fieldEnd : "")}{ownerText}</w:p>";
+                if (blockControl) owner = StoredRectangleOwner(owner);
+                return RenderFrameBody(earlier + owner + Paragraph("Following label", spacing),
                     15840, resolver, mode, geometry, diagnosticSink: diagnostics.Add);
             }
         }
@@ -3346,6 +3365,9 @@ internal static class DocxGlyphlessAnchorTests
 
     private static string RectangleOwnerSpacing(int height) =>
         $"""<w:spacing w:before="0" w:after="0" w:line="{height * 20}" w:lineRule="exact"/>""";
+
+    private static string StoredRectangleOwner(string paragraph) =>
+        $"<w:sdt><w:sdtPr><w:richText/></w:sdtPr><w:sdtContent>{paragraph}</w:sdtContent></w:sdt>";
 
     private static string OwnerRectangle(int height, bool hidden, string wrap = "<wp:wrapTopAndBottom/>", int width = 144,
         string horizontalReference = "margin", int verticalOffset = 0, int horizontalOffset = 0) => $"""
