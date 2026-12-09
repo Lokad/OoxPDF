@@ -882,10 +882,10 @@ internal sealed partial class DocxReader
             drawing.Parent is not { } run || run.Name != w + "r") return null;
         var owner = DocxSourceXml.FindInlineSourceOwner(run, token);
         if (owner?.Name != w + "p") return null;
-        // These rectangles resolve their source through the measured body paragraph.
+        // These rectangles resolve their source through the measured paragraph.
         // Frames that inspect adjacent XML blocks still require a direct parent.
-        bool usesBodyParagraphOwner = unwrappedBody || wrapsOwner || bodyForeground;
-        var container = usesBodyParagraphOwner ? DocxSourceXml.FindInlineSourceOwner(owner, token) : owner.Parent;
+        bool usesStoredParagraphOwner = unwrappedBody || wrapsOwner || bodyForeground || frame == WrapRectangleFrame.Cell;
+        var container = usesStoredParagraphOwner ? DocxSourceXml.FindInlineSourceOwner(owner, token) : owner.Parent;
         if (container?.Name != w + (cell ? "tc" : body ? "body" : "hdr") ||
             !cellBackground && !IsAbsentOrFalseDrawingFlag(anchor.Attribute("behindDoc")) ||
             !IsAbsentOrFalseDrawingFlag(anchor.Attribute("simplePos")) ||
@@ -1009,10 +1009,10 @@ internal sealed partial class DocxReader
 
         // Markup compatibility has already selected and projected the active
         // run payload. Admit only the opening drawing in a direct body cell.
-        bool IsDirectBodyCell() => owner!.Parent?.Parent?.Parent?.Parent?.Name == w + "body";
+        bool IsDirectBodyCell() => container?.Parent?.Parent?.Parent?.Name == w + "body";
 
         bool IsOnlyCellParagraph() =>
-            owner!.Parent!.Elements().Where(child => child.Name != w + "tcPr").Take(2).ToArray() is [var paragraph] &&
+            container!.Elements().Where(child => child.Name != w + "tcPr").Take(2).ToArray() is [var paragraph] &&
             ReferenceEquals(paragraph, owner) && owner.Descendants(wp + "anchor").Take(2).Count() == 1;
 
         bool IsOpeningSideRectangle() =>

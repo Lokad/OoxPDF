@@ -19463,6 +19463,7 @@
     "=DocxHeaderMarginPictureUsesDisplacedBodyEdges",
     "=DocxStaticCellColumnPictureUsesItsMeasuredCellOrigin",
     "=DocxFittingSquareCellRectangleSharesItsRowWithVisibleText",
+    "=DocxRightSquareExtendsItsRowWithoutMovingClearText",
     "=DocxFixedCellTextBoxesPaintAtTheirOwnColumnOffsets",
     "=DocxParagraphRelativeNoWrapTextBoxUsesMeasuredBeforeSpacing",
     "=DocxOpeningStaticTopBottomPictureReservesItsMeasuredFrame",
