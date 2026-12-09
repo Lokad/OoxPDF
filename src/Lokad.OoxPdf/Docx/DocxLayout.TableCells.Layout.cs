@@ -167,7 +167,7 @@ internal sealed partial class DocxLayoutEngine
         // The legacy option retains normal gap collapse, with no same-style
         // suppression between measured cell paragraphs.
         var spacing = ResolveParagraphSpacingProfile(cell.PreserveSameStyleParagraphSpacing ? null : previous,
-            paragraph, pendingAfter, scale, allowSourceAffinedImages: true);
+            paragraph, pendingAfter, scale, allowSourceAffinedImages: true, atFrameStart: first, atFrameEnd: last);
         if (first && cell.SuppressFirstParagraphSpacingBefore)
             spacing = spacing with { AppliedBeforeSpacing = pendingAfter, ContextualSpacingSuppressed = true };
         if (last && cell.SuppressLastParagraphSpacingAfter)

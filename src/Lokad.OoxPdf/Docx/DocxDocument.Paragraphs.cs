@@ -10,6 +10,13 @@ internal readonly record struct DocxStaticPageFrame(
     double MarginOffsetX, double VerticalOffsetY, double Width, DocxFloatingWrapKind WrapKind,
     bool IsMarginRelative = false);
 
+internal enum DocxParagraphSpacingMode
+{
+    Collapse,
+    HtmlAutomatic,
+    Additive
+}
+
 internal sealed record DocxParagraph(
     IReadOnlyList<DocxTextRun> Runs,
     IReadOnlyList<DocxInlineImage> Images,
@@ -24,7 +31,7 @@ internal sealed record DocxParagraph(
     DocxParagraphKeepRules KeepRules,
     DocxListLabel? ListLabel)
 {
-    public bool UseAdditiveSpacing { get; init; }
+    public DocxParagraphSpacingMode SpacingMode { get; init; }
     public DocxParagraphShading? Shading { get; init; }
     public bool HasParagraphBorders { get; init; }
     public DocxParagraphBorder? TextBoxTopBorder { get; init; }

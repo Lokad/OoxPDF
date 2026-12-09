@@ -505,7 +505,9 @@ internal sealed partial class DocxLayoutEngine
         double spacingScale,
         bool resolveContextualContributions = true,
         bool allowSourceAffinedImages = false,
-        bool sharesTableBoundaryStyle = false)
+        bool sharesTableBoundaryStyle = false,
+        bool atFrameStart = false,
+        bool atFrameEnd = false)
     {
         DocxEffectiveParagraphProperties effective = paragraph.EffectiveProperties;
         // Inline boxes keep their existing spacing arithmetic. Their presence
@@ -523,17 +525,20 @@ internal sealed partial class DocxLayoutEngine
         double spacingAfter = effective.SpacingAfterPoints * spacingScale;
         double previousAfter = pendingAfterSpacing;
         double currentBefore = spacingBefore;
-        if (!paragraph.UseAdditiveSpacing && paragraph.ListLabel?.AbstractNumberId is { } abstractNumberId &&
-            previousParagraph is { ListLabel.AbstractNumberId: { } previousNumberId } && previousNumberId == abstractNumberId)
+        if (paragraph.SpacingMode == DocxParagraphSpacingMode.HtmlAutomatic)
         {
-            if (OoxBoolean.IsTrue(previousParagraph.Spacing.AfterAutoSpacingValue)) previousAfter = 0d;
-            if (OoxBoolean.IsTrue(effective.Spacing.BeforeAutoSpacingValue)) currentBefore = 0d;
+            bool sharesList = paragraph.ListLabel?.AbstractNumberId is { } abstractNumberId &&
+                previousParagraph?.ListLabel?.AbstractNumberId == abstractNumberId;
+            if (sharesList && OoxBoolean.IsTrue(previousParagraph?.Spacing.AfterAutoSpacingValue)) previousAfter = 0d;
+            if ((atFrameStart || sharesList) && OoxBoolean.IsTrue(effective.Spacing.BeforeAutoSpacingValue)) currentBefore = 0d;
+            if (atFrameEnd && OoxBoolean.IsTrue(effective.Spacing.AfterAutoSpacingValue)) spacingAfter = 0d;
         }
 
         // Collapse the ordinary gap before contextual suppression. The
         // compatibility setting keeps the two explicit contributions.
-        double beforeContribution = paragraph.UseAdditiveSpacing ? currentBefore : Math.Max(0d, currentBefore - previousAfter);
-        double ordinaryGap = paragraph.UseAdditiveSpacing ? previousAfter + currentBefore : Math.Max(previousAfter, currentBefore);
+        bool additive = paragraph.SpacingMode == DocxParagraphSpacingMode.Additive;
+        double beforeContribution = additive ? currentBefore : Math.Max(0d, currentBefore - previousAfter);
+        double ordinaryGap = additive ? previousAfter + currentBefore : Math.Max(previousAfter, currentBefore);
         double appliedBefore = !admitted || !suppressBefore && !suppressAfter
             ? (suppressBefore ? 0d : ordinaryGap)
             : (suppressAfter ? 0d : previousAfter) + (suppressBefore ? 0d : beforeContribution);

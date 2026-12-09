@@ -531,7 +531,7 @@ internal sealed partial class DocxLayoutEngine
                 DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph);
             DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph,
                 pendingSpacingAfter, paragraphSpacingScale, resolveContextualContributions: useContextualContributions,
-                allowSourceAffinedImages: true);
+                allowSourceAffinedImages: true, atFrameStart: elementIndex == 0);
             cursorY -= spacingProfile.AppliedBeforeSpacing;
             pendingSpacingAfter = 0d;
             double paragraphTop = cursorY;

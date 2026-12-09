@@ -2617,7 +2617,9 @@ internal sealed partial class DocxLayoutEngine
 
             // Note-story placement/reserve heights need their own qualification;
             // keep their existing spacing fallback while body contributions improve.
-            DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph, pendingSpacingAfter, paragraphSpacingScale, resolveContextualContributions: false);
+            DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph,
+                pendingSpacingAfter, paragraphSpacingScale, resolveContextualContributions: false,
+                atFrameStart: elementIndex == 0 && story.Kind == DocxRelatedStoryKind.TextBox);
             if ((story.Kind == DocxRelatedStoryKind.Footnote || story.IsSynthetic) &&
                 story.Type is DocxRelatedStoryType.Separator or DocxRelatedStoryType.ContinuationSeparator)
             {

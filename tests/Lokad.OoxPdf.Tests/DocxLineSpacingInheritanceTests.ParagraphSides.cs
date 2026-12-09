@@ -71,7 +71,8 @@ internal static partial class DocxLineSpacingInheritanceTests
         foreach (bool additive in new[] { false, true })
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
-            string body = Paragraph("After", 0, 480) + Paragraph("Before", 240, 0) +
+            string body = Paragraph("Opening", 0, 0, opening: true) +
+                Paragraph("After", 0, 480) + Paragraph("Before", 240, 0) +
                 Paragraph("Same definition first", 0, 0, 1) + Paragraph("Same definition second", 0, 0, 2) +
                 Paragraph("Other definition", 0, 0, 3);
             var parts = new Dictionary<string, string>
@@ -104,19 +105,22 @@ internal static partial class DocxLineSpacingInheritanceTests
             var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
                 .Create(DocxTests.ReadDocx(input, mode), new DocxTests.FamilyWidthTextMeasurer(), default);
             var lines = layout.Pages.Single().Items.OfType<DocxTextLineLayout>().ToArray();
-            TestAssert.Equal(5, lines.Length);
-            TestAssert.Equal(additive ? 48d : 36d, lines[0].BaselineY - lines[1].BaselineY);
-            TestAssert.Equal(additive ? 12d : 26d, lines[1].BaselineY - lines[2].BaselineY);
-            TestAssert.Equal(12d, lines[2].BaselineY - lines[3].BaselineY);
-            TestAssert.Equal(additive ? 12d : 26d, lines[3].BaselineY - lines[4].BaselineY);
+            TestAssert.Equal(6, lines.Length);
+            TestAssert.Equal(0d, lines[0].AppliedBeforeSpacing!.Value);
+            TestAssert.Equal(additive ? 0d : 14d, lines[0].SourceParagraph!.SpacingBeforePoints);
+            TestAssert.Equal(additive ? 48d : 36d, lines[1].BaselineY - lines[2].BaselineY);
+            TestAssert.Equal(additive ? 12d : 26d, lines[2].BaselineY - lines[3].BaselineY);
+            TestAssert.Equal(12d, lines[3].BaselineY - lines[4].BaselineY);
+            TestAssert.Equal(additive ? 12d : 26d, lines[4].BaselineY - lines[5].BaselineY);
         }
 
-        static string Paragraph(string text, int before, int after, int? number = null)
+        static string Paragraph(string text, int before, int after, int? number = null, bool opening = false)
         {
             string list = number is null ? string.Empty : $"<w:numPr><w:numId w:val=\"{number}\"/></w:numPr>";
+            string auto = opening ? """w:beforeAutospacing="1" """ : number is null ? string.Empty : automatic;
             return $"""
                 <w:p><w:pPr>{list}
-                  <w:spacing w:before="{before}" w:after="{after}" w:line="240" w:lineRule="exact" {(number is null ? "" : automatic)}/>
+                  <w:spacing w:before="{before}" w:after="{after}" w:line="240" w:lineRule="exact" {auto}/>
                 </w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>
                 """;
         }

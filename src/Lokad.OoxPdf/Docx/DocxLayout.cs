@@ -3443,10 +3443,13 @@ internal sealed partial class DocxLayoutEngine
                 activeColumnIndex == 0)
                 AdvanceColumnOrPage();
             RegisterInFlightFootnotesForSourceBlock(elementIndex);
-            DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph, pendingSpacingAfter, paragraphSpacingScale);
+            DocxParagraphSpacingProfile spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph,
+                pendingSpacingAfter, paragraphSpacingScale,
+                atFrameStart: !HasPageContent() && paragraph.InlineReferences.Count == 0);
             if (AdvanceForLegacyPictureCaptionFrame(elementIndex, paragraph, spacingProfile.AppliedBeforeSpacing) ||
                 TryAdvanceColumnForLegacyFrame(elementIndex, paragraph, spacingProfile.AppliedBeforeSpacing))
-                spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph, pendingSpacingAfter, paragraphSpacingScale);
+                spacingProfile = ResolveParagraphSpacingProfile(previousParagraph, paragraph, pendingSpacingAfter, paragraphSpacingScale,
+                    atFrameStart: !HasPageContent() && paragraph.InlineReferences.Count == 0);
             // The laid-in-flow table has already consumed the clearance. A
             // textless owner at an admitted continuous boundary has no further
             // paragraph slot; the next block still processes the section event.
