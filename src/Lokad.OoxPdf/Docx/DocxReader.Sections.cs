@@ -365,7 +365,7 @@ internal sealed partial class DocxReader
         if (inline.Parent is not { } drawing || drawing.Name != w + "drawing" || !ReferenceEquals(drawing.Parent, run) ||
             DocxSourceXml.FindStoredSourceOwner(run, token, includeFieldResults: true) is not { } paragraph ||
             paragraph.Name != w + "p" ||
-            paragraph.Parent?.Name != w + "body" ||
+            DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false)?.Name != w + "body" ||
             BlocksPlainRectangleForBidi(paragraph) ||
             !IsAbsentOrFalseDrawingFlag(inline.Element(wp + "docPr")?.Attribute("hidden")) ||
             inline.Element(wp + "effectExtent") is { } effect && ReadEffectExtent(effect) != (0d, 0d, 0d, 0d))

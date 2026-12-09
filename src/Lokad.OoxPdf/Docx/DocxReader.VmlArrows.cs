@@ -16,7 +16,7 @@ internal sealed partial class DocxReader
         if (shape.Name != v + "shape" || shape.HasElements || shape.Parent is not { } pict ||
             pict.Name != w + "pict" || pict.Parent is not { } run || run.Name != w + "r" ||
             DocxSourceXml.FindStoredSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
-            paragraph.Parent?.Name != w + "body" ||
+            DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false)?.Name != w + "body" ||
             pict.Elements().Take(3).ToArray() is not [var type, var onlyShape] || onlyShape != shape ||
             (string?)shape.Attribute("type") is not { Length: > 1 } reference || !reference.StartsWith('#') ||
             (string?)type.Attribute("id") != reference[1..] || !IsCanonicalVmlArrowType(type) ||

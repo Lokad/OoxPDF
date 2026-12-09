@@ -3429,6 +3429,7 @@ internal static class DocxGlyphlessAnchorTests
             string secondRectangle = Text("Between") + Shape(-30);
             var explicitVisible = Render(Shape(10, hidden: " false ") + secondRectangle);
             TestAssert.Equal(page.Content, explicitVisible.Single().Content);
+            TestAssert.Equal(page.Content, Render(Shape(10) + secondRectangle, stored: true).Single().Content);
 
             var withoutFirst = Render(secondRectangle);
             var hiddenFirst = Render(Shape(10, hidden: "true") + secondRectangle);
@@ -3461,6 +3462,11 @@ internal static class DocxGlyphlessAnchorTests
                     TestAssert.Equal("/word/document.xml", warnings[0].PartName);
                     TestAssert.Equal("Ignored", warnings[0].Fallback);
                     TestAssert.Equal(OoxPdfSeverity.Warning, warnings[0].Severity);
+                    diagnostics.Clear();
+                    var storedFallback = Render(Shape(10, effects: effects) + secondRectangle,
+                        diagnosticSink: diagnostics.Add, stored: true);
+                    TestAssert.Equal(fallback.Single().Content, storedFallback.Single().Content);
+                    TestAssert.Equal(warnings[0], diagnostics.Single(diagnostic => diagnostic.Id == effectWarning));
                 }
             }
             CheckQuietFallback(Shape(10, hidden: "true", effects: activeEffects));
@@ -3511,10 +3517,15 @@ internal static class DocxGlyphlessAnchorTests
                 TestAssert.Equal(FindLabel(withoutFirst, "Following"), FindLabel(fallback, "Following"));
             }
 
-            PdfPage[] Render(string inline, string direction = "", Action<OoxPdfDiagnostic>? diagnosticSink = null) => RenderFrameBody(
-                $"<w:p><w:pPr>{direction}{RectangleOwnerSpacing(24)}</w:pPr>" + Text("BeforeBoth") + inline + Text("AfterBoth") +
-                "</w:p>" + Paragraph("Following", RectangleOwnerSpacing(12)), 15840, resolver, mode, geometry,
-                diagnosticSink: diagnosticSink, runStyles: styles);
+            PdfPage[] Render(string inline, string direction = "", Action<OoxPdfDiagnostic>? diagnosticSink = null,
+                bool stored = false)
+            {
+                string paragraph = $"<w:p><w:pPr>{direction}{RectangleOwnerSpacing(24)}</w:pPr>" +
+                    Text("BeforeBoth") + inline + Text("AfterBoth") + "</w:p>";
+                if (stored) paragraph = $"<w:sdt><w:sdtPr/><w:sdtContent>{paragraph}</w:sdtContent></w:sdt>";
+                return RenderFrameBody(paragraph + Paragraph("Following", RectangleOwnerSpacing(12)), 15840,
+                    resolver, mode, geometry, diagnosticSink: diagnosticSink, runStyles: styles);
+            }
         }
 
         static string Text(string value) => $"<w:r><w:t>{value}</w:t></w:r>";
@@ -5214,6 +5225,14 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(visible.Content, Paint(expectWarning: false).Content);
             arrowRun.Remove();
             wrapper.ReplaceWith(arrowRun);
+
+            var storedParagraph = new XElement(w + "customXml", new XAttribute(w + "element", "arrowParagraph"));
+            paragraph.AddBeforeSelf(storedParagraph);
+            paragraph.Remove();
+            storedParagraph.Add(paragraph);
+            TestAssert.Equal(visible.Content, Paint(expectWarning: false).Content);
+            paragraph.Remove();
+            storedParagraph.ReplaceWith(paragraph);
 
             XElement formulas = type.Element(v + "formulas")!;
             foreach (XElement owner in new[] { formulas, formulas.Element(v + "f")!, type.Element(v + "handles")! })
