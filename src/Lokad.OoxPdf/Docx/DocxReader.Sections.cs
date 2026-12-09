@@ -161,17 +161,17 @@ internal sealed partial class DocxReader
                     DocxTable? table = ReadTable(scopedElement, styles, numbering, numberingCounters, package, relationships, inlineReferenceCounters: null, documentSettings: documentSettings, markupMode: markupMode, cancellationToken: cancellationToken, fragments: tableFragments);
                     if (table is not null)
                     {
-                        if (documentSettings?.CompatibilityMode == 15 && !table.HasFloatingPosition &&
-                            element.Parent?.Name == WordprocessingNamespace + "ftr" && tableFragments is not { Count: > 1 })
-                            table = table with { AllowsCenteredFooterTopBorder = true };
-                        if (table.HasFloatingPosition && tableFragments is not { Count: > 1 } &&
-                            DocxSourceXml.FindStoredSourceOwner(element, cancellationToken, inlineContent: false)?.Name is { } owner &&
-                            (owner == WordprocessingNamespace + "hdr" || owner == WordprocessingNamespace + "ftr") &&
-                            element.Element(WordprocessingNamespace + "tblPr")?.Element(WordprocessingNamespace + "tblpPr") is { } position)
-                            table = table with
-                            {
-                                PagePosition = ReadPageTablePosition(position, allowVerticalMargin: owner == WordprocessingNamespace + "ftr")
-                            };
+                        if (tableFragments is not { Count: > 1 } &&
+                            (table.HasFloatingPosition || documentSettings?.CompatibilityMode == 15))
+                        {
+                            XName? owner = DocxSourceXml.FindStoredSourceOwner(element, cancellationToken, inlineContent: false)?.Name;
+                            bool footer = owner == WordprocessingNamespace + "ftr";
+                            if (!table.HasFloatingPosition && footer)
+                                table = table with { AllowsCenteredFooterTopBorder = true };
+                            else if (table.HasFloatingPosition && (footer || owner == WordprocessingNamespace + "hdr") &&
+                                element.Element(WordprocessingNamespace + "tblPr")?.Element(WordprocessingNamespace + "tblpPr") is { } position)
+                                table = table with { PagePosition = ReadPageTablePosition(position, allowVerticalMargin: footer) };
+                        }
                         BindFloatingDrawingBlocks(element, tableFragments, floatingBlocks, bodyElements.Count, cancellationToken);
                         bodyElements.Add(DocxBodyElementFactory.CreateTable(table));
                     }

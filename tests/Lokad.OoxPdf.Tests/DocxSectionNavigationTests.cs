@@ -733,6 +733,9 @@ internal static class DocxSectionNavigationTests
 
             TestAssert.Equal(2, crossing.Length);
             TestAssert.Equal(2, bottom.Length);
+            var stored = RenderTable("top", 528, storeInContentControl: true);
+            TestAssert.True(crossing.Select(page => page.Content).SequenceEqual(stored.Select(page => page.Content)),
+                "Storing the table in a content control preserves the centered stroke and the body page break.");
             TestAssert.DoesNotContain(bodyLabel, Text(crossing[0]));
             PortableRenderingTests.ReadPaintedSourceLabel(crossing[1], bodyLabel);
             PortableRenderingTests.ReadPaintedSourceLabel(fitting, bodyLabel);
@@ -761,7 +764,7 @@ internal static class DocxSectionNavigationTests
             TestAssert.True(Math.Abs(legacyCell.Y + legacyCell.Height - legacyBorder.Y - legacyBorder.Height) < .01d,
                 "The control remains entirely inside the row.");
 
-            PdfPage[] RenderTable(string? edge, int filler, int compatibility = 15)
+            PdfPage[] RenderTable(string? edge, int filler, int compatibility = 15, bool storeInContentControl = false)
             {
                 PdfPage[] pages = [];
                 WithMutation("two-default", (parts, xml) =>
@@ -791,7 +794,10 @@ internal static class DocxSectionNavigationTests
                         new XElement(W + "tr", new XElement(W + "trPr", new XElement(W + "trHeight",
                             new XAttribute(W + "val", 2880), new XAttribute(W + "hRule", "exact"))),
                             new XElement(W + "tc", cellProperties, Line(footerLabel, 12))));
-                    AddStoryPart(parts, "footer-test", "footer", new XElement(W + "ftr", table));
+                    XElement footerBody = storeInContentControl
+                        ? new XElement(W + "sdt", new XElement(W + "sdtPr"), new XElement(W + "sdtContent", table))
+                        : table;
+                    AddStoryPart(parts, "footer-test", "footer", new XElement(W + "ftr", footerBody));
                 }, path => pages = Render(path, mode, new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
                     mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
                         OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)));
