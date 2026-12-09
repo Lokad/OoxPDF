@@ -221,7 +221,8 @@ internal sealed partial class DocxLayoutEngine
             return default;
         }
 
-        IReadOnlyList<DocxParagraph> paragraphs = DocxTableCellContent.GetMetricParagraphs(bodyElements, hiddenMark is not null);
+        int firstFlowBlockIndex = DocxTableCellContent.GetFirstFlowBlockIndex(cell, bodyElements, cancellationToken);
+        IReadOnlyList<DocxParagraph> paragraphs = DocxTableCellContent.GetMetricParagraphs(bodyElements, hiddenMark is not null, firstFlowBlockIndex);
 
         double paddingLeft = ResolveTableCellHorizontalEdgeInset(cell, "left", cell.Margins.LeftPoints, paragraphSpacingScale);
         double paddingRight = ResolveTableCellHorizontalEdgeInset(cell, "right", cell.Margins.RightPoints, paragraphSpacingScale);
@@ -238,7 +239,7 @@ internal sealed partial class DocxLayoutEngine
         bool previousParagraphHasTextLines = false;
         double previousTextFontSize = 0d;
         double previousTextLineHeight = 0d;
-        for (int elementIndex = 0; elementIndex < bodyElements.Count; elementIndex++)
+        for (int elementIndex = firstFlowBlockIndex; elementIndex < bodyElements.Count; elementIndex++)
         {
             DocxBodyElement bodyElement = bodyElements[elementIndex];
             if (bodyElement is DocxTableElement tableElement)
@@ -291,7 +292,7 @@ internal sealed partial class DocxLayoutEngine
             if (DocxTableCellContent.IsTerminalNestedTableMark(cell, bodyElements, elementIndex, cancellationToken))
                 continue;
             DocxParagraphSpacingProfile spacingProfile = ResolveTableCellParagraphSpacingProfile(cell, previousParagraph,
-                paragraph, pendingSpacingAfter, paragraphSpacingScale, elementIndex == 0, elementIndex == bodyElements.Count - 1);
+                paragraph, pendingSpacingAfter, paragraphSpacingScale, elementIndex == firstFlowBlockIndex, elementIndex == bodyElements.Count - 1);
             if (ResolveHiddenCellRectangleCarrier(cell, bodyElements, elementIndex, paragraph, textWidth, spacingProfile, measureContext) is not null)
                 continue;
             contentHeight += spacingProfile.AppliedBeforeSpacing;
@@ -545,13 +546,14 @@ internal sealed partial class DocxLayoutEngine
             return ([], [], [], [], spacing, [], target, 0d);
         }
 
-        IReadOnlyList<DocxParagraph> paragraphs = DocxTableCellContent.GetMetricParagraphs(bodyElements, hiddenMark is not null);
+        int firstFlowBlockIndex = DocxTableCellContent.GetFirstFlowBlockIndex(cell, bodyElements, context.CancellationToken);
+        IReadOnlyList<DocxParagraph> paragraphs = DocxTableCellContent.GetMetricParagraphs(bodyElements, hiddenMark is not null, firstFlowBlockIndex);
         double baselineInset = ResolveTableCellFirstBaselineInset(paragraphs, textMeasurer);
         if (squareWrap is { CrossesPhysicalPage: false, IsRightAligned: false } square) paddingLeft += square.Width;
         double textWidth = Math.Max(1d, cellWidth - paddingLeft - paddingRight);
         double startBaselineY = cellY + cellHeight - baselineInset - paddingTop;
         var dependencies = DocxFieldText.GetDependencies(bodyElements, context.CancellationToken);
-        var (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors, hiddenMarkBookmarks) = ComputeTableCellContent(cell, cellX, cellWidth, cellHeight, context, bodyElements, paragraphs, hiddenMark is not null, paddingLeft, textWidth, startBaselineY, rowTopPadding, cellX, cellY + cellHeight, dependencies, pageIndex);
+        var (lines, usedHeight, placedImages, placedBoxes, nestedRows, anchors, hiddenMarkBookmarks) = ComputeTableCellContent(cell, cellX, cellWidth, cellHeight, context, bodyElements, paragraphs, hiddenMark is not null, firstFlowBlockIndex, paddingLeft, textWidth, startBaselineY, rowTopPadding, cellX, cellY + cellHeight, dependencies, pageIndex);
         usedHeight = Math.Max(usedHeight, squareWrap?.Height ?? 0d);
         double verticalOffset = 0d;
         if (alignContent && cell.VerticalAlignment != DocxTableCellVerticalAlignment.Top)
@@ -580,6 +582,7 @@ internal sealed partial class DocxLayoutEngine
         IReadOnlyList<DocxBodyElement> bodyElements,
         IReadOnlyList<DocxParagraph> paragraphs,
         bool omitFinalMark,
+        int firstFlowBlockIndex,
         double paddingLeft,
         double textWidth,
         double startBaselineY,
@@ -624,9 +627,9 @@ internal sealed partial class DocxLayoutEngine
         double previousTextFontSize = 0d;
         DocxPlacedCellBookmarks? hiddenMarkBookmarks = null;
         double cellFirstBaselineInset = ResolveTableCellFirstBaselineInset(paragraphs, measurer);
-        int paragraphIndex = 0;
+        int paragraphIndex = firstFlowBlockIndex;
         int nestedTableIndex = 0;
-        for (int elementIndex = 0; elementIndex < bodyElements.Count; elementIndex++)
+        for (int elementIndex = firstFlowBlockIndex; elementIndex < bodyElements.Count; elementIndex++)
         {
             DocxBodyElement bodyElement = bodyElements[elementIndex];
             if (bodyElement is DocxTableElement tableElement)
@@ -745,7 +748,7 @@ internal sealed partial class DocxLayoutEngine
             double paragraphCursorY = cursorY;
             int paragraphLineStart = lines.Count;
             DocxParagraphSpacingProfile spacingProfile = ResolveTableCellParagraphSpacingProfile(cell, previousParagraph,
-                paragraph, pendingSpacingAfter, context.ParagraphSpacingScale, elementIndex == 0, elementIndex == bodyElements.Count - 1);
+                paragraph, pendingSpacingAfter, context.ParagraphSpacingScale, elementIndex == firstFlowBlockIndex, elementIndex == bodyElements.Count - 1);
             if (ResolveHiddenCellRectangleCarrier(cell, bodyElements, elementIndex, paragraph, textWidth, spacingProfile, context) is { } hiddenRectangle)
             {
                 double ownerTop = cursorY + cellFirstBaselineInset;

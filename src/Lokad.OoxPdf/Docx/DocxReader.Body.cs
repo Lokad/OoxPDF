@@ -288,8 +288,7 @@ internal sealed partial class DocxReader
                     }
                     bool allowStyleSeparator = !hasVisibleBreak &&
                         CanUseStyleSeparatorBoundary(paragraphProperties, inheritedRevision, scopedElement.LeadingCommentBoundaries);
-                    bool hasHiddenMark = ReadOnOff(paragraphProperties?.Element(WordprocessingNamespace + "rPr")?
-                        .Element(WordprocessingNamespace + "vanish")) == true;
+                    bool hasHiddenMark = paragraph.HasHiddenParagraphMark;
                     if ((hasHiddenMark || precedingHiddenMarks is not null) && comments is null &&
                         flowFields.Count == 0 && !hasVisibleBreak && !canConsumeStyleSeparator && inheritedRevision is null &&
                         FindMergePredecessor(elements, mergeDeletedMarks) is null &&
@@ -779,6 +778,7 @@ internal sealed partial class DocxReader
                 .Concat(second.ConsumedParagraphMarks).ToArray(),
             ParagraphMarkRun = second.ParagraphMarkRun,
             HasDeletedParagraphMark = second.HasDeletedParagraphMark,
+            HasHiddenParagraphMark = second.HasHiddenParagraphMark,
             HasStyleSeparator = second.HasStyleSeparator,
             DeletedText = first.DeletedText + second.DeletedText
         };

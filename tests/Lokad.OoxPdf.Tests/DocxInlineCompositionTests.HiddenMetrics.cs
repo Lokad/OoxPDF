@@ -108,6 +108,43 @@ internal static partial class DocxInlineCompositionTests
         }
     }
 
+    public static void DocxVanishedOpeningCellParagraphDoesNotReserveALine()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            DocxDocument Source(bool includeHiddenText, bool hideMark) => ReadTextRowMetrics("plain", "ordinary", mode, (xml, w, _) =>
+            {
+                var heading = xml.Descendants(w + "body").Single().Element(w + "p")!;
+                XElement Text(string content, bool hidden = false, int size = 22) => new(w + "r",
+                    new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", size)),
+                        hidden ? new XElement(w + "vanish") : null), new XElement(w + "t", content));
+                XElement Paragraph(string content) => new(w + "p", Text(content));
+
+                var cell = new XElement(w + "tc", Paragraph("Left cell"));
+                if (includeHiddenText)
+                    cell.AddFirst(new XElement(w + "p", new XElement(w + "pPr", hideMark
+                        ? new XElement(w + "rPr", new XElement(w + "vanish")) : null), Text("Hidden words", hidden: true, size: 96)));
+                heading.ReplaceWith(new XElement(w + "tbl",
+                    new XElement(w + "tblGrid", new XElement(w + "gridCol", new XAttribute(w + "w", 2600)),
+                        new XElement(w + "gridCol", new XAttribute(w + "w", 2600))),
+                    new XElement(w + "tr", cell, new XElement(w + "tc", Paragraph("Right cell")))),
+                    Paragraph("Following body"));
+            });
+
+            var control = RenderTextRowMetricDocument(Source(false, false), mode);
+            var vanished = Source(true, true);
+            var visibleMark = RenderTextRowMetricDocument(Source(true, false), mode);
+            TestAssert.Equal(2, vanished.Tables.Single().Rows.Single().Cells[0].Paragraphs.Count);
+            AssertMetricPaint(control, RenderTextRowMetricDocument(vanished, mode));
+
+            var expected = DocxCommentsTests.ReadEmbeddedGlyphTextShows(control[0], true, honorActualText: false);
+            var retained = DocxCommentsTests.ReadEmbeddedGlyphTextShows(visibleMark[0], true, honorActualText: false);
+            TestAssert.Equal(string.Concat(expected.Select(show => show.Text)), string.Concat(retained.Select(show => show.Text)));
+            TestAssert.True(expected.Zip(retained).Any(pair => Math.Abs(pair.First.Y - pair.Second.Y) > 5d),
+                "A visible paragraph mark keeps the line occupied even when its text is hidden.");
+        }
+    }
+
     private static void AssertMetricPaint(PdfPage[] expected, PdfPage[] actual)
     {
         TestAssert.Equal(expected.Length, actual.Length);

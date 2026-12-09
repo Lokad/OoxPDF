@@ -78,6 +78,7 @@ internal sealed partial class DocxReader
         IReadOnlyList<DocxRevisionInfo> propertyRevisions = ReadPropertyChangeRevisions(paragraphProperties);
         AddRevisions(paragraphRevisions, propertyRevisions);
         XElement? paragraphMarkRunProperties = paragraphProperties?.Element(WordprocessingNamespace + "rPr");
+        bool hasHiddenParagraphMark = ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "vanish")) == true;
         // Resolve the mark once, then publish the same typed revision objects
         // through its actual source owner and aggregate inspection metadata.
         DocxResolvedRunProperties paragraphMarkRun = ResolveRunProperties(
@@ -535,8 +536,9 @@ internal sealed partial class DocxReader
                 ? propertyRevision : null,
             NonRenderingRunOwners = nonRenderingRunOwners is null ? [] : nonRenderingRunOwners,
             HasDeletedParagraphMark = hasDeletedParagraphMark,
+            HasHiddenParagraphMark = hasHiddenParagraphMark,
             HasStyleSeparator = !isContinuationFragment && !continuesAfterBreak &&
-                ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "vanish")) == true &&
+                hasHiddenParagraphMark &&
                 ReadOnOff(paragraphMarkRunProperties?.Element(WordprocessingNamespace + "specVanish")) == true,
             LeadingTableClearance = leadingTableClearance,
             DeletedText = deletedText.ToString(),

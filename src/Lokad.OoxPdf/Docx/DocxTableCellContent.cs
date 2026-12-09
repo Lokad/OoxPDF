@@ -43,12 +43,40 @@ internal static class DocxTableCellContent
     public static DocxParagraph[] GetMetricParagraphs(DocxTableCell cell, CancellationToken token)
     {
         var elements = GetBodyElements(cell);
-        return GetMetricParagraphs(elements, GetHiddenEndCellMark(cell, elements, token) is not null);
+        return GetMetricParagraphs(elements, GetHiddenEndCellMark(cell, elements, token) is not null,
+            GetFirstFlowBlockIndex(cell, elements, token));
     }
 
     // Keep the source list intact for paragraph indices and occurrence owners.
-    public static DocxParagraph[] GetMetricParagraphs(IReadOnlyList<DocxBodyElement> elements, bool omitFinalMark) =>
-        DocxBlockTraversal.EnumerateDirectParagraphs(omitFinalMark ? elements.Take(elements.Count - 1) : elements).ToArray();
+    public static DocxParagraph[] GetMetricParagraphs(IReadOnlyList<DocxBodyElement> elements, bool omitFinalMark, int firstBlockIndex)
+    {
+        var source = firstBlockIndex == 0 ? elements : elements.Skip(firstBlockIndex);
+        return DocxBlockTraversal.EnumerateDirectParagraphs(omitFinalMark
+            ? source.Take(elements.Count - firstBlockIndex - 1) : source).ToArray();
+    }
+
+    public static int GetFirstFlowBlockIndex(DocxTableCell cell, IReadOnlyList<DocxBodyElement> elements, CancellationToken token)
+    {
+        if (cell.FitText || cell.ParticipatesInVerticalMerge || !cell.HasHorizontalTextDirection || cell.Revisions.Count != 0)
+            return 0;
+
+        // A vanished mark whose entire text is hidden has no opening line.
+        // Keep the authored indices and the following paragraph's own metrics.
+        int index = 0;
+        while (index + 1 < elements.Count && elements[index + 1] is DocxParagraphElement &&
+            elements[index] is DocxParagraphElement
+            {
+                Paragraph: { HasHiddenParagraphMark: true, PageBreakBefore: false, HasStyleSeparator: false,
+                    HasParagraphBorders: false, Shading: null, BookmarkAnchors.Count: 0, FieldReferences.Count: 0,
+                    DrawingOwners.Count: 0, DrawingTextPositions.Count: 0, HiddenDrawingEquationSourceCount: 0,
+                    KeepRules.KeepNext: not true, KeepRules.KeepLines: not true } paragraph
+            } && IsUnpaintedParagraphMark(paragraph, token, allowsHiddenText: true))
+        {
+            token.ThrowIfCancellationRequested();
+            index++;
+        }
+        return index;
+    }
 
     // An empty terminal paragraph after a nested table usually owns only the
     // cell end. Ordinary characters, references and
@@ -92,7 +120,7 @@ internal static class DocxTableCellContent
             DocxPlainBodyFrame.HasAutomaticLineFlow(paragraph) && DocxPlainBodyFrame.HasPlainTextContent(paragraph);
     }
 
-    private static bool IsUnpaintedParagraphMark(DocxParagraph p, CancellationToken token)
+    private static bool IsUnpaintedParagraphMark(DocxParagraph p, CancellationToken token, bool allowsHiddenText = false)
     {
         if (p.ListLabel is not null || p.Images.Count != 0 || p.Equations.Count != 0 ||
             p.InlineTextBoxes.Count != 0 || p.InlineReferences.Count != 0 ||
@@ -107,7 +135,8 @@ internal static class DocxTableCellContent
         foreach (var run in p.Runs)
         {
             token.ThrowIfCancellationRequested();
-            if (run.Text.Length != 0 || run.FieldKind is not null || run.Revision is not null || run.Revisions.Count != 0)
+            if ((run.Text.Length != 0 && !(allowsHiddenText && run.EffectiveProperties.Hidden)) ||
+                run.FieldKind is not null || run.Revision is not null || run.Revisions.Count != 0)
                 return false;
         }
         foreach (var owner in p.NonRenderingRunOwners)
@@ -119,7 +148,8 @@ internal static class DocxTableCellContent
             foreach (var item in items)
             {
                 token.ThrowIfCancellationRequested();
-                if (item is not DocxInlineText { Length: 0 }) return false;
+                if (item is not DocxInlineText { Length: 0 } &&
+                    !(allowsHiddenText && item is DocxInlineText { Run.EffectiveProperties.Hidden: true })) return false;
             }
         return true;
     }
