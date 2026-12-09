@@ -156,14 +156,14 @@ internal static class DocxSourceXml
         XElement? authoredStory, CancellationToken token)
     {
         var name = WordprocessingNamespace + (kind == DocxRevisionKind.MoveFrom ? "moveFrom" : "moveTo");
-        XElement? scope = FindInlineSourceOwner(start, token);
-        if (scope is null || !ReferenceEquals(scope, FindInlineSourceOwner(end, token)))
+        XElement? scope = FindStoredSourceOwner(start, token);
+        if (scope is null || !ReferenceEquals(scope, FindStoredSourceOwner(end, token)))
             return DocxInlineMoveOwnership.Unresolved;
         IReadOnlySet<(XName Name, string Id)>? pairedOwners = null;
         bool hasOwner = false, hasOtherContent = false;
         // A partial pair establishes local boundaries and explicit source
         // owners. Other content still has unresolved range ownership.
-        foreach (var child in FollowingInlinePayload(start, scope, token))
+        foreach (var child in EnumerateFollowingStoredContent(start, scope, token))
         {
             if (ReferenceEquals(child, end))
                 return !hasOwner ? DocxInlineMoveOwnership.Unresolved :
@@ -177,7 +177,8 @@ internal static class DocxSourceXml
         return DocxInlineMoveOwnership.Unresolved;
     }
 
-    private static IEnumerable<XElement> FollowingInlinePayload(XElement start, XElement scope, CancellationToken token)
+    public static IEnumerable<XElement> EnumerateFollowingStoredContent(XElement start, XElement scope,
+        CancellationToken token, bool inlineContent = true)
     {
         Stack<XElement>? stored = null;
         // Walk in reader order so the end marker can terminate the range
@@ -194,7 +195,7 @@ internal static class DocxSourceXml
                 while (true)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (IsTransparentInlineContainer(child))
+                    if (IsTransparentSourceContainer(child, inlineContent))
                     {
                         stored ??= new();
                         foreach (var payload in StoredChildren(child).Reverse())
@@ -211,12 +212,12 @@ internal static class DocxSourceXml
         }
     }
 
-    public static XElement? FindInlineSourceOwner(XElement element, CancellationToken token,
-        bool includeHyperlinks = false, bool includeFieldResults = false)
+    public static XElement? FindStoredSourceOwner(XElement element, CancellationToken token,
+        bool includeHyperlinks = false, bool includeFieldResults = false, bool inlineContent = true)
     {
         // Only stored content shares the surrounding owner.
         XElement? scope = element.Parent;
-        while (scope is not null && (IsTransparentInlineContainer(scope) ||
+        while (scope is not null && (IsTransparentSourceContainer(scope, inlineContent) ||
             includeHyperlinks && scope.Name == WordprocessingNamespace + "hyperlink" ||
             includeFieldResults && scope.Name == WordprocessingNamespace + "fldSimple"))
         {
@@ -331,6 +332,12 @@ internal static class DocxSourceXml
     public static bool IsTransparentInlineContainer(XElement element) =>
         IsInlineMetadataContainer(element) || element.Name == WordprocessingNamespace + "sdt" ||
         element.Name == WordprocessingNamespace + "sdtContent";
+
+    public static bool IsTransparentBlockContainer(XElement element) =>
+        IsTransparentInlineContainer(element) && element.Name != WordprocessingNamespace + "smartTag";
+
+    private static bool IsTransparentSourceContainer(XElement element, bool inlineContent) =>
+        inlineContent ? IsTransparentInlineContainer(element) : IsTransparentBlockContainer(element);
 
     public static bool IsDirectionalInlineContainer(XElement element) =>
         element.Name.Namespace == WordprocessingNamespace && element.Name.LocalName is "dir" or "bdo";

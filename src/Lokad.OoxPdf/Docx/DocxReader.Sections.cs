@@ -362,7 +362,7 @@ internal sealed partial class DocxReader
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace, wps = WordprocessingShapeNamespace;
         rejectedByEffects = false;
         if (inline.Parent is not { } drawing || drawing.Name != w + "drawing" || !ReferenceEquals(drawing.Parent, run) ||
-            DocxSourceXml.FindInlineSourceOwner(run, token, includeFieldResults: true) is not { } paragraph ||
+            DocxSourceXml.FindStoredSourceOwner(run, token, includeFieldResults: true) is not { } paragraph ||
             paragraph.Name != w + "p" ||
             paragraph.Parent?.Name != w + "body" ||
             BlocksPlainRectangleForBidi(paragraph) ||

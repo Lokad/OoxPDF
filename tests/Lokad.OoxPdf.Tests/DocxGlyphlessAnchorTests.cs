@@ -3985,6 +3985,18 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Contains(rectangle, rehomed[1].Content);
             TestAssert.Equal(1, rehomed.Count(page => page.Content.Contains(rectangle, StringComparison.Ordinal)));
 
+            foreach (string stored in new[]
+            {
+                Store(Anchor("rect")) + following,
+                Anchor("rect") + Store(following),
+                Store(Anchor("rect") + following)
+            })
+            {
+                PdfPage[] composed = RenderFrameBody(prefix + stored, 15840, resolver, mode, geometry);
+                TestAssert.True(rehomed.Select(page => page.Content).SequenceEqual(composed.Select(page => page.Content)),
+                    "Stored content preserves the rectangle and the owners of the three sheets.");
+            }
+
             foreach (string value in new[] { " false ", " 0 " })
             {
                 foreach (var (attribute, anchor) in new[]
@@ -4021,6 +4033,9 @@ internal static class DocxGlyphlessAnchorTests
                     15840, resolver, mode, geometry).Single();
                 TestAssert.DoesNotContain(rectangle, ownerFallback.Content);
                 TestAssert.DoesNotContain(rectangle, followingFallback.Content);
+                var storedFallback = RenderFrameBody(prefix + Anchor("rect") + Store(Following(bidi)),
+                    15840, resolver, mode, geometry).Single();
+                TestAssert.Equal(followingFallback.Content, storedFallback.Content);
             }
 
             PdfPage[] first = RenderFrameBody(Anchor("rect") + following, 15840, resolver, mode, geometry);
@@ -4034,6 +4049,8 @@ internal static class DocxGlyphlessAnchorTests
                 15840, resolver, mode, geometry).Single();
             TestAssert.DoesNotContain("36 640 540 100 re f", shortOverlap.Content);
         }
+
+        static string Store(string content) => $"<w:sdt><w:sdtPr><w:richText/></w:sdtPr><w:sdtContent>{content}</w:sdtContent></w:sdt>";
 
         static string Following(string firstBidi = "") =>
             Paragraph("FirstAfter", firstBidi + spacing) + Paragraph("SecondAfter", spacing);

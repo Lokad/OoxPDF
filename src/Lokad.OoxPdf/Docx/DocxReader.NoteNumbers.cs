@@ -66,7 +66,7 @@ internal sealed partial class DocxReader
             if (element.Name == sectionChangeName) return result;
             if (!DocxSourceXml.IsRevisionContainer(element)) continue;
             if (!IsSelectedCounterNeutralRevision(element) ||
-                DocxSourceXml.FindInlineSourceOwner(element, cancellationToken, includeHyperlinks: true) is not { } paragraph ||
+                DocxSourceXml.FindStoredSourceOwner(element, cancellationToken, includeHyperlinks: true) is not { } paragraph ||
                 paragraph.Name != word + "p")
                 return result;
             (revisedParagraphs ??= []).Add(paragraph);

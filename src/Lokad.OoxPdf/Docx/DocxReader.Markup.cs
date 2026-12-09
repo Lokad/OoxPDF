@@ -111,7 +111,7 @@ internal sealed partial class DocxReader
             if (inlineContent
                 ? DocxSourceXml.IsInlineContentContainer(element) || element.Name == WordprocessingNamespace + "hyperlink" ||
                     includeNestedFieldResults && element.Name == WordprocessingNamespace + "fldSimple"
-                : DocxSourceXml.IsTransparentInlineContainer(element) && element.Name != WordprocessingNamespace + "smartTag")
+                : DocxSourceXml.IsTransparentBlockContainer(element))
             {
                 foreach (DocxRevisionScopedElement child in EnumerateRevisionScopedChildren(
                     DocxSourceXml.StoredChildren(element), markupMode, cancellationToken, includedNames, inheritedRevision,

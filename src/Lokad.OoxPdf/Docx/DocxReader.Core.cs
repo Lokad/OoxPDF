@@ -526,7 +526,7 @@ internal sealed partial class DocxReader
         XNamespace w = WordprocessingNamespace;
         if (anchor.Parent is not { } drawing || drawing.Parent is not { } run ||
             drawing.Name != w + "drawing" || run.Name != w + "r" ||
-            DocxSourceXml.FindInlineSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
+            DocxSourceXml.FindStoredSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
             paragraph.Parent?.Name != w + "body" ||
             !string.Equals(ReadAnchorReferenceToken(anchor.Element(wp + "positionV")), "paragraph", StringComparison.OrdinalIgnoreCase))
             return false;
@@ -810,8 +810,8 @@ internal sealed partial class DocxReader
         XNamespace w = WordprocessingNamespace, wp = WordprocessingDrawingNamespace;
         if (anchor.Element(wp + "wrapSquare") is null ||
             anchor.Parent?.Parent is not { } run || run.Name != w + "r" ||
-            DocxSourceXml.FindInlineSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
-            DocxSourceXml.FindInlineSourceOwner(paragraph, token)?.Name != w + "body") return false;
+            DocxSourceXml.FindStoredSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
+            DocxSourceXml.FindStoredSourceOwner(paragraph, token)?.Name != w + "body") return false;
 
         // The first anchor keeps its single-shape path. The pair owns exactly
         // two consecutive opening drawings in stored paragraph order.
@@ -880,13 +880,15 @@ internal sealed partial class DocxReader
         bool cell = frame is WrapRectangleFrame.Cell or WrapRectangleFrame.HiddenCellParagraph or WrapRectangleFrame.CellBackground;
         if (anchor.Parent is not { } drawing || drawing.Name != w + "drawing" ||
             drawing.Parent is not { } run || run.Name != w + "r") return null;
-        var owner = DocxSourceXml.FindInlineSourceOwner(run, token);
+        var owner = DocxSourceXml.FindStoredSourceOwner(run, token);
         if (owner?.Name != w + "p") return null;
         // These rectangles resolve their source through the measured paragraph.
-        // Frames that inspect adjacent XML blocks still require a direct parent.
-        bool usesStoredParagraphOwner = unwrappedBody || wrapsOwner || bodyForeground ||
+        // The fixed body frame also checks the next block in stored order.
+        bool usesStoredParagraphOwner = unwrappedBody || wrapsOwner || bodyForeground || fixedBody ||
             frame is WrapRectangleFrame.Cell or WrapRectangleFrame.Header;
-        var container = usesStoredParagraphOwner ? DocxSourceXml.FindInlineSourceOwner(owner, token) : owner.Parent;
+        var container = usesStoredParagraphOwner
+            ? DocxSourceXml.FindStoredSourceOwner(owner, token, inlineContent: !fixedBody)
+            : owner.Parent;
         if (container?.Name != w + (cell ? "tc" : body ? "body" : "hdr") ||
             !cellBackground && !IsAbsentOrFalseDrawingFlag(anchor.Attribute("behindDoc")) ||
             !IsAbsentOrFalseDrawingFlag(anchor.Attribute("simplePos")) ||
@@ -941,8 +943,7 @@ internal sealed partial class DocxReader
                 (IsOffset(vertical, "page") || IsOffset(vertical, "margin")) && square
         };
         if (!wrapsInFrame) return null;
-        if (body && (!wrapsOwner && !bodyForeground && !cell && !hiddenOwner && !unwrappedBody && (owner.ElementsAfterSelf().FirstOrDefault() is not { } following || following.Name != w + "p" ||
-                BlocksPlainRectangleForBidi(following)) ||
+        if (body && (!wrapsOwner && !bodyForeground && !cell && !hiddenOwner && !unwrappedBody && !HasFollowingPlainParagraph() ||
             BlocksPlainRectangleForBidi(owner) ||
             anchor.Element(wp + "effectExtent") is { } anchorEffect && ReadEffectExtent(anchorEffect) is null ||
             anchor.Element(wp + "wrapTopAndBottom")?.Element(wp + "effectExtent") is { } wrapEffect &&
@@ -959,6 +960,14 @@ internal sealed partial class DocxReader
                     child.Name != wps + "cNvSpPr") || anchor.Elements().Count(child => child.Name.Namespace == wp &&
                     child.Name.LocalName.StartsWith("wrap", StringComparison.Ordinal)) != 1)) return null;
         return opaqueFill;
+
+        bool HasFollowingPlainParagraph()
+        {
+            var following = fixedBody
+                ? DocxSourceXml.EnumerateFollowingStoredContent(owner!, container!, token, inlineContent: false).FirstOrDefault()
+                : owner!.ElementsAfterSelf().FirstOrDefault();
+            return following?.Name == w + "p" && !BlocksPlainRectangleForBidi(following);
+        }
 
         bool HasAlignedOrPercentageAxis(XElement? position) =>
             OoxXml.TrimXmlToken((string?)position?.Element(wp + "align")) is not null || ReadPercentageOffset(position) is not null;
@@ -1019,7 +1028,7 @@ internal sealed partial class DocxReader
 
             // A square uses the measured cell, row and table through stored content.
             XElement? CellStructureParent(XElement element) => frame == WrapRectangleFrame.Cell
-                ? DocxSourceXml.FindInlineSourceOwner(element, token) : element.Parent;
+                ? DocxSourceXml.FindStoredSourceOwner(element, token) : element.Parent;
         }
 
         bool IsOnlyCellParagraph() =>
@@ -1072,7 +1081,7 @@ internal sealed partial class DocxReader
         XElement? drawing = anchor.Parent;
         XElement? run = drawing?.Parent;
         if (drawing?.Name != w + "drawing" || run?.Name != w + "r" ||
-            DocxSourceXml.FindInlineSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
+            DocxSourceXml.FindStoredSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
             paragraph.Parent?.Name != w + "hdr" || BlocksPlainRectangleForBidi(paragraph) ||
             IsHiddenDrawingRun(run, styles, paragraph) ||
             OoxBoolean.IsTrue((string?)anchor.Attribute("simplePos")) ||
