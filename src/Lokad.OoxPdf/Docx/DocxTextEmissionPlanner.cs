@@ -95,9 +95,13 @@ internal static class DocxTextEmissionPlanner
         double fontScale = 1d)
     {
         DocxEffectiveRunProperties effective = style.EffectiveProperties;
+        double horizontalScale = source == DocxTextStateCharacterSpacingSource.TerminalLineSpace
+            ? style.FittedRun?.Scale ?? 1d : effective.HorizontalTextScale;
         double positioningCharacterSpacing = compensatePdfCharacterSpacing
             ? effective.CharacterSpacingPoints - pdfCharacterSpacing
             : effective.CharacterSpacingPoints;
+        // The text matrix also scales Tc and TJ offsets. Encode tracking in
+        // text coordinates so its physical advance agrees with line layout.
         DocxTextStateCharacterSpacingSource resolvedSource = source == DocxTextStateCharacterSpacingSource.None &&
             Math.Abs(pdfCharacterSpacing) > 0.0000001d
             ? DocxTextStateCharacterSpacingSource.Explicit
@@ -106,13 +110,13 @@ internal static class DocxTextEmissionPlanner
             // Word rounds the design font on its export grid before scaling the
             // review page. LayoutFontSize already includes that print scale.
             OfficePdfTextEmissionProfile.FontSize(layoutFontSize / fontScale) * fontScale,
-            pdfCharacterSpacing,
-            positioningCharacterSpacing,
+            pdfCharacterSpacing / horizontalScale,
+            positioningCharacterSpacing / horizontalScale,
             compensatePdfCharacterSpacing,
             resolvedSource)
         {
             PairKerningEnabled = style.PairKerningEnabled,
-            HorizontalScale = style.HorizontalTextScale,
+            HorizontalScale = horizontalScale,
             NominalAdvanceFontSize = style.UseLogicalSizeForPdfAdvances
                 ? layoutFontSize : null
         };
@@ -133,7 +137,10 @@ internal static class DocxTextEmissionPlanner
                 CompensatePdfCharacterSpacing: false,
                 fitted ? DocxTextStateCharacterSpacingSource.AdvanceTarget : segment.IsTerminalLineSpace
                     ? DocxTextStateCharacterSpacingSource.TerminalLineSpace
-                    : DocxTextStateCharacterSpacingSource.None);
+                    : DocxTextStateCharacterSpacingSource.None)
+            {
+                HorizontalScale = segment.IsTerminalLineSpace ? 1d : segment.StyleRun.HorizontalTextScale
+            };
         }
 
         return CreateForEmissionSegment(
@@ -246,21 +253,22 @@ internal static class DocxTextEmissionPlanner
         text = DocxTextAdvances.SubstituteUncoveredGlyphs(embedded.Font, text);
         int glyphCount = CountMappedGlyphs(text, embedded);
         int glyphGapCount = Math.Max(0, glyphCount - 1);
-        double naturalPdfWidth = embedded.MeasureTextPoints(text, plan.PdfFontSize, kerningEnabled: plan.PairKerningEnabled);
-        double unkernedPdfWidth = embedded.MeasureTextPoints(text, plan.PdfFontSize, kerningEnabled: false);
-        double roundedPdfWidth = MeasureRoundedPdfWidth(text, embedded, plan.PdfFontSize);
+        double scale = plan.HorizontalScale;
+        double naturalPdfWidth = embedded.MeasureTextPoints(text, plan.PdfFontSize, kerningEnabled: plan.PairKerningEnabled) * scale;
+        double unkernedPdfWidth = embedded.MeasureTextPoints(text, plan.PdfFontSize, kerningEnabled: false) * scale;
+        double roundedPdfWidth = MeasureRoundedPdfWidth(text, embedded, plan.PdfFontSize) * scale;
         double kerningAdjustmentTotal = naturalPdfWidth - unkernedPdfWidth;
-        double positioningCharacterSpacingGapTotal = plan.PositioningCharacterSpacing * glyphGapCount;
-        double textStateCharacterSpacingGapTotal = plan.PdfCharacterSpacing * glyphGapCount;
+        double positioningCharacterSpacingGapTotal = plan.PositioningCharacterSpacing * glyphGapCount * scale;
+        double textStateCharacterSpacingGapTotal = plan.PdfCharacterSpacing * glyphGapCount * scale;
         double nominalAdjustment = plan.NominalAdvanceFontSize is { } nominalSize
-            ? embedded.MeasureNominalAdvanceAdjustmentPoints(text, plan.PdfFontSize, nominalSize) : 0d;
+            ? embedded.MeasureNominalAdvanceAdjustmentPoints(text, plan.PdfFontSize, nominalSize) * scale : 0d;
         double pairAdjustment = plan.NominalAdvanceFontSize is { } pairSize && plan.PairKerningEnabled
-            ? embedded.MeasureTextPoints(text, pairSize, kerningEnabled: true) -
-                embedded.MeasureTextPoints(text, pairSize, kerningEnabled: false) - kerningAdjustmentTotal : 0d;
-        double plannedEmittedAdvance = (roundedPdfWidth +
+            ? (embedded.MeasureTextPoints(text, pairSize, kerningEnabled: true) -
+                embedded.MeasureTextPoints(text, pairSize, kerningEnabled: false)) * scale - kerningAdjustmentTotal : 0d;
+        double plannedEmittedAdvance = roundedPdfWidth +
             kerningAdjustmentTotal +
             positioningCharacterSpacingGapTotal +
-            textStateCharacterSpacingGapTotal + nominalAdjustment + pairAdjustment) * plan.HorizontalScale;
+            textStateCharacterSpacingGapTotal + nominalAdjustment + pairAdjustment;
         double naturalResidual = layoutWidth - naturalPdfWidth;
         double roundedResidual = layoutWidth - roundedPdfWidth;
         return new(
@@ -412,6 +420,7 @@ internal static class DocxTextEmissionPlanner
                 fallbackPointsWidth += fallback.MeasureAdvanceEm(rune) * plan.PdfFontSize / PdfFallbackFont.UnitsPerEm;
             }
         }
+        fallbackPointsWidth *= plan.HorizontalScale;
 
         int glyphGapCount = Math.Max(0, glyphCount - 1);
         double positioningCharacterSpacingGapTotal = plan.PositioningCharacterSpacing * glyphGapCount;

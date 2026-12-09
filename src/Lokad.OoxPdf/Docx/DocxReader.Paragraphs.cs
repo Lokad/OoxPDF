@@ -2776,6 +2776,7 @@ internal sealed partial class DocxReader
             Fonts = resolvedRun.Fonts,
             ForceComplexScript = forcedScript,
             KerningMinimumHalfPointsValue = resolvedRun.KerningMinimumHalfPointsValue,
+            CharacterWidthScale = resolvedRun.CharacterWidthScale ?? 1d,
             FieldKind = fieldKind,
             ScriptBaseFontSize = isScriptShiftedRun && fontSize is null ? DocxDefaults.FontSizePoints : null,
             StyleResolution = styleResolution,

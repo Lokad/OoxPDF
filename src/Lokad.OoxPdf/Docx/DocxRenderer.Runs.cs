@@ -418,11 +418,14 @@ internal sealed partial class DocxRenderer
         RgbColor color,
         double fontSize,
         double characterSpacing,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        double horizontalScale = 1d)
     {
-        var glyphs = fallback.Font.PositionGlyphs(text, x, baselineY, fontSize, characterSpacing, token: cancellationToken);
+        var glyphs = fallback.Font.PositionGlyphs(text, x, baselineY, fontSize * horizontalScale, characterSpacing,
+            token: cancellationToken);
 
-        graphics.DrawFallbackText(fallback.ResourceName, fontSize, color.Red, color.Green, color.Blue, glyphs, cancellationToken);
+        graphics.DrawFallbackText(fallback.ResourceName, fontSize, color.Red, color.Green, color.Blue, glyphs,
+            cancellationToken, horizontalScale);
     }
 
     private static RgbColor ResolveUnderlineDecorationColor(DocxEffectiveRunProperties effective, RgbColor textColor)
@@ -560,8 +563,8 @@ internal sealed partial class DocxRenderer
 
         text = DocxTextAdvances.SubstituteUncoveredGlyphs(embedded.Font, text);
         int glyphGapCount = Math.Max(0, DocxTextEmissionPlanner.CountMappedGlyphs(text, embedded) - 1);
-        return embedded.MeasureTextPoints(text, plan.PdfFontSize, kerningEnabled: plan.PairKerningEnabled) +
-            (plan.PositioningCharacterSpacing + plan.PdfCharacterSpacing) * glyphGapCount;
+        return (embedded.MeasureTextPoints(text, plan.PdfFontSize, kerningEnabled: plan.PairKerningEnabled) +
+            (plan.PositioningCharacterSpacing + plan.PdfCharacterSpacing) * glyphGapCount) * plan.HorizontalScale;
     }
 
     private static bool IsWaveUnderlineValue(string? underlineValue)

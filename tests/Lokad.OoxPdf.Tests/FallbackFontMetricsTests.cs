@@ -115,6 +115,22 @@ internal static class FallbackFontMetricsTests
         }
     }
 
+    public static void DocxFallbackGlyphPaintUsesAuthoredCharacterScale()
+    {
+        const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;
+        var renderer = new DocxRenderer(new MissingTestFontResolver(), mode, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout);
+        var page = renderer.RenderPagesAsync(ReadDocx(mode, "WWW", bold: false, italic: false, characterWidth: 66),
+            null, default).ToBlockingEnumerable().First();
+        var glyphs = ReadGlyphs(page.Content).Where(g => g.Code == (byte)'W').Take(3).ToArray();
+        TestAssert.Equal(3, glyphs.Length);
+        TestAssert.True(glyphs.All(g => g.HorizontalScale == .66d && g.Size == glyphs[0].Size && g.Y == glyphs[0].Y),
+            "The built-in font keeps its font size and scales each glyph matrix horizontally.");
+        double advance = ReadMetrics("Helvetica")["W"] * glyphs[0].Size * .66d / 1000d;
+        TestAssert.True(Math.Abs(glyphs[1].X - glyphs[0].X - advance) < .002d &&
+            Math.Abs(glyphs[2].X - glyphs[1].X - advance) < .002d,
+            "The absolute fallback origins use the same width as the scaled glyphs.");
+    }
+
     public static void PptxFallbackGlyphPaintUsesDeclaredFaceWidths()
     {
         var shapes = new StringBuilder();
@@ -182,7 +198,8 @@ internal static class FallbackFontMetricsTests
             """);
     }
 
-    private static DocxDocument ReadDocx(OoxPdfDocxMarkupMode mode, string prefix, bool bold, bool italic) =>
+    private static DocxDocument ReadDocx(OoxPdfDocxMarkupMode mode, string prefix, bool bold, bool italic,
+        int? characterWidth = null) =>
         DocxInlineCompositionTests.ReadMutation("CompositionProbes/math-page-notes-arial-11-zero", mode, false, false, (xml, w, m) =>
         {
             xml.Descendants(m + "oMath").Remove();
@@ -193,6 +210,7 @@ internal static class FallbackFontMetricsTests
             properties.Elements(w + "b").Remove(); properties.Elements(w + "i").Remove();
             properties.Add(new XElement(w + "b", new XAttribute(w + "val", bold ? "1" : "0")),
                 new XElement(w + "i", new XAttribute(w + "val", italic ? "1" : "0")));
+            if (characterWidth is { } percent) properties.Add(new XElement(w + "w", new XAttribute(w + "val", percent)));
         });
 
     private static Dictionary<string, int> ReadMetrics(string face)
@@ -202,7 +220,7 @@ internal static class FallbackFontMetricsTests
             .ToDictionary(m => m.Groups[2].Value, m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture));
     }
 
-    internal readonly record struct Glyph(string Font, double Size, double X, double Y, byte Code);
+    internal readonly record struct Glyph(string Font, double Size, double X, double Y, byte Code, double HorizontalScale = 1d);
 
     internal static IEnumerable<Glyph> ReadGlyphs(string content)
     {
@@ -211,9 +229,10 @@ internal static class FallbackFontMetricsTests
             Match face = Regex.Match(region.Value, @"/(FF\d)\s+([\d.]+)\s+Tf");
             if (!face.Success) continue;
             double size = double.Parse(face.Groups[2].Value, CultureInfo.InvariantCulture);
-            foreach (Match point in Regex.Matches(region.Value, @"1 0 0 1 ([-\d.]+) ([-\d.]+) Tm\s*<([0-9A-Fa-f]{2})> Tj"))
-                yield return new(face.Groups[1].Value, size, double.Parse(point.Groups[1].Value, CultureInfo.InvariantCulture),
-                    double.Parse(point.Groups[2].Value, CultureInfo.InvariantCulture), Convert.ToByte(point.Groups[3].Value, 16));
+            foreach (Match point in Regex.Matches(region.Value, @"([\d.]+) 0 0 1 ([-\d.]+) ([-\d.]+) Tm\s*<([0-9A-Fa-f]{2})> Tj"))
+                yield return new(face.Groups[1].Value, size, double.Parse(point.Groups[2].Value, CultureInfo.InvariantCulture),
+                    double.Parse(point.Groups[3].Value, CultureInfo.InvariantCulture), Convert.ToByte(point.Groups[4].Value, 16),
+                    double.Parse(point.Groups[1].Value, CultureInfo.InvariantCulture));
         }
     }
 

@@ -552,6 +552,7 @@ internal sealed partial class DocxReader
             ComplexScriptFontSize = ReadRunSize(properties?.Element(WordprocessingNamespace + "szCs"), complexScript: true),
             SnapToGrid = ReadOnOff(properties?.Element(WordprocessingNamespace + "snapToGrid")),
             BaselinePositionPoints = ReadRunBaselinePosition(properties?.Element(WordprocessingNamespace + "position")),
+            CharacterWidthScale = ReadRunCharacterWidthScale(properties?.Element(WordprocessingNamespace + "w")),
             KerningMinimumHalfPointsValue = properties?.Element(WordprocessingNamespace + "kern") is { } kern
                 ? (string?)kern.Attribute(WordprocessingNamespace + "val") ?? string.Empty : null
         };
@@ -560,6 +561,22 @@ internal sealed partial class DocxReader
     private static double? ReadRunBaselinePosition(XElement? position) =>
         int.TryParse(OoxXml.TrimXmlToken((string?)position?.Attribute(WordprocessingNamespace + "val")), NumberStyles.AllowLeadingSign,
             CultureInfo.InvariantCulture, out int halfPoints) ? halfPoints / 2d : null;
+
+    private static double? ReadRunCharacterWidthScale(XElement? element)
+    {
+        if (element is null) return null;
+        if (element.Attribute(WordprocessingNamespace + "val") is not { } value) return 1d;
+        ReadOnlySpan<char> token = OoxXml.TrimXmlToken(value.Value).AsSpan();
+        NumberStyles syntax = NumberStyles.AllowLeadingSign;
+        if (!token.IsEmpty && token[^1] == '%')
+        {
+            token = token[..^1];
+            syntax |= NumberStyles.AllowDecimalPoint;
+        }
+        // Word's ST_TextScale uses percentages from 1 to 600.
+        return decimal.TryParse(token, syntax, CultureInfo.InvariantCulture, out decimal percent) &&
+            percent is >= 1m and <= 600m ? (double)(percent / 100m) : null;
+    }
 
     private static double? ReadRunSize(XElement? element, bool complexScript = false)
     {
@@ -757,7 +774,8 @@ internal sealed partial class DocxReader
             run.HiddenValue,
             run.UnderlineColorHex)
         {
-            KerningMinimumHalfPointsValue = run.KerningMinimumHalfPointsValue
+            KerningMinimumHalfPointsValue = run.KerningMinimumHalfPointsValue,
+            CharacterWidthScale = run.CharacterWidthScale
         };
     }
 

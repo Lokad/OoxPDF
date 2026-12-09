@@ -627,7 +627,9 @@ internal sealed record DocxTextRun(
     public bool PairKerningEnabled { get; init; } = true;
     public DocxRunFitSpec? FitText { get; init; }
     public DocxFittedRun? FittedRun { get; init; }
-    public double HorizontalTextScale => FittedRun?.Scale ?? 1d;
+    public double CharacterWidthScale { get; init; } = 1d;
+    // Keep an authored width group on its measured fit path when both values occur.
+    public double HorizontalTextScale => FittedRun?.Scale ?? (FitText is null ? CharacterWidthScale : 1d);
     // Retained from an explicit footnoteRef/endnoteRef in the related story;
     // ordinary text and custom marks never acquire this role from their value/style.
     public bool IsAutomaticNoteStoryMarker { get; init; }
@@ -686,7 +688,8 @@ internal sealed record DocxTextRun(
     {
         ForceComplexScript = ForceComplexScript,
         KerningMinimumHalfPointsValue = KerningMinimumHalfPointsValue,
-        PairKerningEnabled = PairKerningEnabled
+        PairKerningEnabled = PairKerningEnabled,
+        HorizontalTextScale = HorizontalTextScale
     };
 
     public DocxRunVerticalAlignment VerticalAlignment => ParseVerticalAlignment(VerticalAlignmentValue);
@@ -739,6 +742,7 @@ internal sealed record DocxEffectiveRunProperties(
     public bool ForceComplexScript { get; init; }
     public string? KerningMinimumHalfPointsValue { get; init; }
     public bool PairKerningEnabled { get; init; } = true;
+    public double HorizontalTextScale { get; init; } = 1d;
     public DocxRunVerticalAlignment VerticalAlignment => DocxTextRun.ParseVerticalAlignment(VerticalAlignmentValue);
 }
 
@@ -826,6 +830,7 @@ internal sealed record DocxTextRunStyle(
     string? UnderlineColorHex)
 {
     public string? KerningMinimumHalfPointsValue { get; init; }
+    public double? CharacterWidthScale { get; init; }
 
     public DocxTextRunStyle(
         double? FontSize,
@@ -872,6 +877,7 @@ internal sealed record DocxTextRunStyle(
         {
             Fonts = source.Fonts.Merge(Fonts),
             KerningMinimumHalfPointsValue = KerningMinimumHalfPointsValue ?? source.KerningMinimumHalfPointsValue,
+            CharacterWidthScale = CharacterWidthScale ?? source.CharacterWidthScale,
             PairKerningEnabled = source.PairKerningEnabled,
             IsAutomaticNoteReferenceMarker = source.IsAutomaticNoteReferenceMarker,
             LiteralNoteMarkerOffset = source.LiteralNoteMarkerOffset,

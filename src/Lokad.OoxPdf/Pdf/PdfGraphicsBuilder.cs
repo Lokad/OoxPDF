@@ -451,7 +451,8 @@ internal sealed class PdfGraphicsBuilder
         byte green,
         byte blue,
         IReadOnlyList<PdfFallbackGlyph> glyphs,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        double horizontalScale = 1d)
     {
         if (glyphs.Count == 0)
         {
@@ -470,12 +471,13 @@ internal sealed class PdfGraphicsBuilder
 
         builder.Append("/").Append(name).Append(" ").Append(size).AppendLine(" Tf");
         builder.AppendLine("0 Tc");
+        string scale = FormatHorizontalTextScale(horizontalScale);
         foreach (PdfFallbackGlyph glyph in glyphs)
         {
             string x = PdfDocumentWriter.FormatNumber(glyph.X), y = PdfDocumentWriter.FormatNumber(glyph.Y);
-            AdmitTextConstruction(32L + x.Length + y.Length);
+            AdmitTextConstruction(31L + x.Length + y.Length + scale.Length);
             cancellationToken.ThrowIfCancellationRequested();
-            builder.Append("1 0 0 1 ").Append(x).Append(" ").Append(y).AppendLine(" Tm");
+            builder.Append(scale).Append(" 0 0 1 ").Append(x).Append(" ").Append(y).AppendLine(" Tm");
             builder.Append("<").Append(glyph.Code.ToString("X2", CultureInfo.InvariantCulture)).AppendLine("> Tj");
         }
 
@@ -484,6 +486,9 @@ internal sealed class PdfGraphicsBuilder
 
     internal static string FormatGlyphCharacterSpacing(double value) =>
         Math.Abs(value) > 0.001d ? PdfDocumentWriter.FormatNumber(value) : "0";
+
+    private static string FormatHorizontalTextScale(double value) =>
+        value == 1d ? "1" : PdfDocumentWriter.FormatNumber(value, HorizontalTextScaleFormat);
 
     public void DrawGlyphText(
         string fontResourceName,
@@ -511,7 +516,7 @@ internal sealed class PdfGraphicsBuilder
         string spacing = FormatGlyphCharacterSpacing(characterSpacing);
         string xPosition = PdfDocumentWriter.FormatNumber(x), yPosition = PdfDocumentWriter.FormatNumber(y);
         string stroke = textRenderingMode is 1 or 2 ? PdfDocumentWriter.FormatNumber(strokeWidth) : string.Empty;
-        string scale = horizontalScale == 1d ? "1" : PdfDocumentWriter.FormatNumber(horizontalScale, HorizontalTextScaleFormat);
+        string scale = FormatHorizontalTextScale(horizontalScale);
         string shear = textRotationQuarterTurns == 0 ? PdfDocumentWriter.FormatNumber(italic ? SyntheticItalicShear * horizontalScale : 0d) : string.Empty;
         // Fixed operators, byte colors, quarter turns and line endings fit in
         // 128 characters; all variable-length tokens are counted separately.

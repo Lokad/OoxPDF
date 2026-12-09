@@ -80,8 +80,10 @@ internal sealed partial class DocxRenderer
             double right = paper is { } horizontal ? horizontal.X + horizontal.Width : double.PositiveInfinity;
             double shear = segment.SyntheticItalic ? PdfGraphicsBuilder.SyntheticItalicShear : 0d;
             double boldShift = segment.SyntheticBold ? SyntheticBoldTextShiftPoints : 0d;
-            double laidOutLeft = segment.X + Math.Min(0d, face.Bounds.XMin + shear * face.Bounds.YMin) * scale;
-            double laidOutRight = segment.X + segment.Width + Math.Max(0d, face.Bounds.XMax + shear * face.Bounds.YMax) * scale + boldShift;
+            double horizontalScale = scale * plan.HorizontalScale;
+            double laidOutLeft = segment.X + Math.Min(0d, face.Bounds.XMin + shear * face.Bounds.YMin) * horizontalScale;
+            double laidOutRight = segment.X + segment.Width + Math.Max(0d, face.Bounds.XMax + shear * face.Bounds.YMax) *
+                horizontalScale + boldShift;
             const double tolerance = .000001d;
             // Use the layout and font extents to select edge runs. The warning uses positioned glyph ink.
             if (scale > 0d && (baseline + Math.Min(0d, face.Bounds.YMin) * scale < bottom - tolerance ||
@@ -703,7 +705,8 @@ internal sealed partial class DocxRenderer
             color,
             plan.PdfFontSize,
             plan.PositioningCharacterSpacing,
-            cancellationToken);
+            cancellationToken,
+            plan.HorizontalScale);
 
         if (!segment.IsTerminalLineSpace)
         {

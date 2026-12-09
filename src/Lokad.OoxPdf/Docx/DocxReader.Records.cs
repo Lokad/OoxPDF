@@ -42,6 +42,7 @@ internal sealed partial class DocxReader
         public bool? SnapToGrid { get; init; }
         public double? ComplexScriptFontSize { get; init; }
         public double? BaselinePositionPoints { get; init; }
+        public double? CharacterWidthScale { get; init; }
         public double? SelectedFontSize => (ForceComplexScript ? ComplexScriptFontSize : null) ?? FontSize;
         public string? KerningMinimumHalfPointsValue { get; init; }
         public static DocxResolvedRunProperties Empty { get; } = new(null, null, null, null, null, null, null, null, null, DocxRunFonts.Empty, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
@@ -100,6 +101,7 @@ internal sealed partial class DocxReader
                 ComplexScriptFontSize = other.ComplexScriptFontSize ?? ComplexScriptFontSize,
                 SnapToGrid = other.SnapToGrid ?? SnapToGrid,
                 BaselinePositionPoints = other.BaselinePositionPoints ?? BaselinePositionPoints,
+                CharacterWidthScale = other.CharacterWidthScale ?? CharacterWidthScale,
                 KerningMinimumHalfPointsValue = other.KerningMinimumHalfPointsValue ?? KerningMinimumHalfPointsValue
             };
         }

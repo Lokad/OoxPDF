@@ -42,7 +42,8 @@ internal static partial class DocxTextTests
         }
     }
 
-    internal static DocxDocument ReadRunStyleProvenanceSource(string scope, string? character, OoxPdfDocxMarkupMode mode)
+    internal static DocxDocument ReadRunStyleProvenanceSource(string scope, string? character, OoxPdfDocxMarkupMode mode,
+        string? characterWidth = null)
     {
         const string word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
         const string office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -50,6 +51,7 @@ internal static partial class DocxTextTests
         string paragraphStyle = scope == "explicit" ? "<w:pStyle w:val=\"Normal\"/>" :
             scope == "missing" ? "<w:pStyle w:val=\"Missing\"/>" : "";
         string characterStyle = character is null ? "" : "<w:rStyle w:val=\"" + character + "\"/>";
+        string width = characterWidth is null ? "" : "<w:w w:val=\"" + characterWidth + "\"/>";
         string Paragraph(string text) => "<w:p><w:pPr>" + paragraphStyle + "</w:pPr><w:r><w:rPr>" +
             characterStyle + "<w:b w:val=\"0\"/></w:rPr><w:t>" + text + "</w:t></w:r></w:p>";
         string body = Paragraph("BODY") + "<w:tbl><w:tblPr><w:tblW w:w=\"6000\" w:type=\"dxa\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"6000\"/></w:tblGrid><w:tr><w:tc>" +
@@ -63,7 +65,7 @@ internal static partial class DocxTextTests
             ["word/header1.xml"] = $"<w:hdr xmlns:w=\"{word}\">{Paragraph("HEADER")}</w:hdr>",
             ["word/styles.xml"] = $$"""
                 <w:styles xmlns:w="{{word}}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="DejaVu Sans" w:hAnsi="DejaVu Sans"/><w:sz w:val="22"/><w:color w:val="000000"/></w:rPr></w:rPrDefault></w:docDefaults>
-                  <w:style w:type="paragraph" w:styleId="Base"><w:rPr><w:b/></w:rPr></w:style>
+                  <w:style w:type="paragraph" w:styleId="Base"><w:rPr><w:b/>{{width}}</w:rPr></w:style>
                   <w:style w:type="paragraph" w:styleId="Normal">{{(scope == "empty" ? "" : "<w:basedOn w:val=\"Base\"/><w:rPr><w:sz w:val=\"40\"/><w:color w:val=\"FF0000\"/></w:rPr>")}}</w:style>
                   {{(scope == "default" ? "<w:style w:type=\"paragraph\" w:styleId=\"BodyDefault\" w:default=\"1\"><w:basedOn w:val=\"Normal\"/></w:style>" : "")}}
                   <w:style w:type="character" w:styleId="CharBase"><w:rPr><w:i/></w:rPr></w:style>

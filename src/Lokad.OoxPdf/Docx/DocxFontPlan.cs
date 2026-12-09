@@ -267,8 +267,8 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
             {
                 ascent = Math.Max(ascent, bounds.YMax * size / font.UnitsPerEm);
                 descent = Math.Max(descent, -bounds.YMin * size / font.UnitsPerEm);
-                left = Math.Min(left, bounds.XMin * size / font.UnitsPerEm);
-                right = Math.Max(right, bounds.XMax * size / font.UnitsPerEm);
+                left = Math.Min(left, bounds.XMin * size / font.UnitsPerEm * style.HorizontalTextScale);
+                right = Math.Max(right, bounds.XMax * size / font.UnitsPerEm * style.HorizontalTextScale);
             }
             else if (!font.IsEmptyTrueTypeGlyph(glyph)) return false;
         }
@@ -368,6 +368,7 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
         cancellationToken.ThrowIfCancellationRequested();
         double spacing = DocxTextSpacing.CharacterSpacingAfter(left, right);
         if (left.FittedRun is not null || right.FittedRun is not null) return spacing;
+        if (left.HorizontalTextScale != right.HorizontalTextScale) return spacing;
         if (!UsesPairKerning(left) || !UsesPairKerning(right)) return spacing;
 
         // The coverage chain for one run need not include the next run's
@@ -376,7 +377,7 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
         if (leftFont is null) return spacing;
         var (rightFont, rightGlyph) = ResolveMeasuredGlyph(right, first);
         return ReferenceEquals(leftFont, rightFont)
-            ? spacing + leftFont.GetKerning(leftGlyph, rightGlyph) * fontSize / leftFont.UnitsPerEm
+            ? spacing + leftFont.GetKerning(leftGlyph, rightGlyph) * fontSize / leftFont.UnitsPerEm * left.HorizontalTextScale
             : spacing;
     }
 
