@@ -39,6 +39,7 @@ internal sealed partial class DocxReader
         string? UnderlineColorHex)
     {
         public bool ForceComplexScript { get; init; }
+        public bool? SnapToGrid { get; init; }
         public double? ComplexScriptFontSize { get; init; }
         public double? BaselinePositionPoints { get; init; }
         public double? SelectedFontSize => (ForceComplexScript ? ComplexScriptFontSize : null) ?? FontSize;
@@ -97,6 +98,7 @@ internal sealed partial class DocxReader
                 other.UnderlineColorHex ?? UnderlineColorHex)
             {
                 ComplexScriptFontSize = other.ComplexScriptFontSize ?? ComplexScriptFontSize,
+                SnapToGrid = other.SnapToGrid ?? SnapToGrid,
                 BaselinePositionPoints = other.BaselinePositionPoints ?? BaselinePositionPoints,
                 KerningMinimumHalfPointsValue = other.KerningMinimumHalfPointsValue ?? KerningMinimumHalfPointsValue
             };

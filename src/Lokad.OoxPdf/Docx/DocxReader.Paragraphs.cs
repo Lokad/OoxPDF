@@ -48,6 +48,7 @@ internal sealed partial class DocxReader
             paragraphStyleId,
             styles,
             tableCellStyle?.Paragraph);
+        var characterMetrics = documentSettings?.BodyCharacterMetrics ?? default;
         var sourceNumbering = ResolveParagraphNumbering(paragraphProperties, resolvedParagraph, paragraphStyleId, styles, numbering, cancellationToken);
         DocxParagraphStyleResolution styleResolution = CreateParagraphStyleResolution(
             paragraphProperties,
@@ -475,7 +476,7 @@ internal sealed partial class DocxReader
         bool useAdditiveSpacing = spacingMode == DocxParagraphSpacingMode.Additive;
         DocxParagraphIndent indent = hasLegacyCharacterHanging ? resolvedParagraph.Indent
             : ResolveInheritedCharacterStartIndent(directParagraph, resolvedParagraph, styles);
-        if (listLabel is null && documentSettings?.BodyCharacterMetrics is { IsKnown: true } characterMetrics)
+        if (listLabel is null && characterMetrics.IsKnown)
         {
             indent = ResolveFirstLineCharacterIndent(paragraphProperties, indent, runs, characterMetrics,
                 resolvedParagraph.SnapToGrid);
@@ -556,6 +557,13 @@ internal sealed partial class DocxReader
             ParagraphMarkFontSize = paragraphMarkRun.SelectedFontSize ?? DocxDefaults.UnstyledRunFontSizePoints,
             ParagraphMarkRun = retainedMark
         };
+
+        if (tableCellStyle is null && characterMetrics.LinePitchPoints is double gridPitch &&
+            result.SnapToGrid != false && result.LineSpacingFactor == 1d &&
+            DocxPlainBodyFrame.HasAutomaticLineFlow(result) && DocxPlainBodyFrame.HasPlainTextContent(result, requireSimpleScript: false))
+        {
+            result = result with { CharacterGridLinePitch = gridPitch };
+        }
 
         // Retain measurement-only marks through the same source rule used by
         // font planning and static placement. Mixed equation/object owners keep
@@ -1453,6 +1461,13 @@ internal sealed partial class DocxReader
             }
 
             int runsBefore = runs.Count;
+            if (characterMetrics.TrackingPoints != 0d && resolvedRun.SnapToGrid != false)
+            {
+                resolvedRun = resolvedRun with
+                {
+                    CharacterSpacingPoints = (resolvedRun.CharacterSpacingPoints ?? 0d) + characterMetrics.TrackingPoints
+                };
+            }
             AddResolvedTextRuns(runs, displayText, resolvedRun, runStyleResolution, currentSourceRunIndex, sourceTextOffset, revision, effectiveRevisions);
             int addedRuns = runs.Count - runsBefore;
             if (sourceHasClearBreak && addedRuns != 0 && resolvedRun.Hidden != true)

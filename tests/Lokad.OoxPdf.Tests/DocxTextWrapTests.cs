@@ -1102,6 +1102,23 @@ internal static class DocxTextWrapTests
         }
     }
 
+    public static void DocxKanaWrapKeepsSmallKanaWithThePrecedingCharacter()
+    {
+        const string text = "甲あカっ乙い丁";
+        var measurer = new ProfilingMeasurer((_, value) => value.Length * 5d);
+        var run = SingleSpan(text)[0];
+        foreach (DocxTextSpan[] spans in new[]
+        {
+            SingleSpan(text),
+            new[] { run with { Text = "甲あカ" }, run with { Text = "っ乙い丁", SourceTextOffsetInRun = 3 } }
+        })
+        {
+            var lines = WrapSpans(text, spans, 15d, false, measurer, CancellationToken.None);
+            TestAssert.True(lines.Select(line => line.Text).SequenceEqual(["甲あ", "カっ乙", "い丁"]),
+                "The next line should keep a small kana with the preceding kana across run boundaries.");
+        }
+    }
+
     public static void DocxHangulWrapUsesTheFittingSyllablesAcrossRuns()
     {
         const string prefix = "제목 ";

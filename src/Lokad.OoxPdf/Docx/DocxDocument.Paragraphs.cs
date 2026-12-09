@@ -46,6 +46,7 @@ internal sealed record DocxParagraph(
     public bool SuppressHangingIndentTab { get; init; }
     public bool? SnapToGrid { get; init; }
     public string? SnapToGridValue { get; init; }
+    internal double? CharacterGridLinePitch { get; init; }
     public bool PageBreakBefore { get; init; }
     public bool HasClearTextWrappingBreak { get; init; }
     public bool? WordWrap { get; init; }

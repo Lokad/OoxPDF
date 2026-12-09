@@ -92,7 +92,7 @@ internal sealed partial class DocxLayoutEngine
             autoLineHeight = (relatedBase + relatedExtra) * effectiveLineSpacingFactor;
         }
         return new DocxLineHeightProfile(
-            autoLineHeight,
+            ResolveBodyGridAdvance(autoLineHeight, paragraph.CharacterGridLinePitch),
             singleLineHeight,
             listLabelSingleLineHeight,
             bodyWindowsLineHeight,
@@ -339,7 +339,11 @@ internal sealed partial class DocxLayoutEngine
 
         double height = naturalHeight * factor;
         return double.IsFinite(height) && height > profile.LineHeight
-            ? profile with { LineHeight = height, SingleLineHeight = Math.Max(profile.SingleLineHeight ?? 0d, naturalHeight) }
+            ? profile with
+            {
+                LineHeight = ResolveBodyGridAdvance(height, paragraph.CharacterGridLinePitch),
+                SingleLineHeight = Math.Max(profile.SingleLineHeight ?? 0d, naturalHeight)
+            }
             : profile;
     }
 

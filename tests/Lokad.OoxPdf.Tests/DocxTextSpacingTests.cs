@@ -351,6 +351,7 @@ internal static class DocxTextSpacingTests
             ["word/styles.xml"] = """
                 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
                   <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:sz w:val="18"/></w:rPr></w:style>
+                  <w:style w:type="character" w:styleId="Free"><w:rPr><w:snapToGrid w:val="0"/></w:rPr></w:style>
                 </w:styles>
                 """,
             ["word/document.xml"] = $"""
@@ -363,6 +364,8 @@ internal static class DocxTextSpacingTests
                     <w:p><w:pPr><w:ind w:firstLine="480" w:firstLineChars="200"/></w:pPr>
                       <w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>Grid</w:t><w:br/><w:t>Continuation</w:t></w:r>
                     </w:p>
+                    <w:p><w:r><w:t>TrackOn</w:t></w:r></w:p>
+                    <w:p><w:r><w:rPr><w:rStyle w:val="Free"/></w:rPr><w:t>TrackOff</w:t></w:r></w:p>
                     <w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/>{page}
                       <w:docGrid w:type="linesAndChars" w:linePitch="320" w:charSpace="-2048"/>
                     </w:sectPr></w:pPr></w:p>
@@ -388,6 +391,16 @@ internal static class DocxTextSpacingTests
         {
             TestAssert.Equal(x, PortableRenderingTests.ReadPaintedSourceLabel(pages[pageIndex], text)[0].Origin.X);
         }
+
+        var opening = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "Grid");
+        var continuation = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "Continuation");
+        var tracked = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "TrackOn");
+        var untracked = PortableRenderingTests.ReadPaintedSourceLabel(pages[1], "TrackOff");
+        TestAssert.Equal(16f, opening[0].Origin.Y - continuation[0].Origin.Y);
+        double trackedAdvance = tracked[1].Origin.X - tracked[0].Origin.X;
+        double untrackedAdvance = untracked[1].Origin.X - untracked[0].Origin.X;
+        TestAssert.True(Math.Abs(untrackedAdvance - trackedAdvance - 0.5d) < .004d,
+            "The inherited run opt-out should remove the half-point tracking from the same glyph pair.");
     }
 
     public static void DocxLayoutStageAppliesParagraphIndentsToWrapping()

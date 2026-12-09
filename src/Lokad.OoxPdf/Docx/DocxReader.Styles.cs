@@ -550,6 +550,7 @@ internal sealed partial class DocxReader
         return new DocxResolvedRunProperties(fontSize, color, fontFamily, bold, italic, complexScriptBold, complexScriptItalic, underline, underlineValue, ReadRunFonts(properties), characterSpacingPoints, allCaps, verticalAlignmentValue, strike, strikeValue, doubleStrike, doubleStrikeValue, highlightValue, shadingFill, shadingValue, shadingColor, smallCaps, smallCapsValue, hidden, hiddenValue, underlineColor)
         {
             ComplexScriptFontSize = ReadRunSize(properties?.Element(WordprocessingNamespace + "szCs"), complexScript: true),
+            SnapToGrid = ReadOnOff(properties?.Element(WordprocessingNamespace + "snapToGrid")),
             BaselinePositionPoints = ReadRunBaselinePosition(properties?.Element(WordprocessingNamespace + "position")),
             KerningMinimumHalfPointsValue = properties?.Element(WordprocessingNamespace + "kern") is { } kern
                 ? (string?)kern.Attribute(WordprocessingNamespace + "val") ?? string.Empty : null

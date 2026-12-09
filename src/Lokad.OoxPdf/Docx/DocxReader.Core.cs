@@ -1461,10 +1461,13 @@ internal sealed partial class DocxReader
         XNamespace w = WordprocessingNamespace;
         XElement? grid = section?.Element(w + "docGrid");
         return (string?)grid?.Attribute(w + "type") == "lines" &&
-            (string?)section?.Element(w + "textDirection")?.Attribute(w + "val") is null or "lrTb" &&
-            int.TryParse((string?)grid?.Attribute(w + "linePitch"), NumberStyles.Integer, CultureInfo.InvariantCulture,
-                out int pitch) && pitch > 0 ? OoxUnits.TwipsToPoints(pitch) : null;
+            (string?)section?.Element(w + "textDirection")?.Attribute(w + "val") is null or "lrTb"
+            ? ReadLineGridPitch(grid) : null;
     }
+
+    private static double? ReadLineGridPitch(XElement? grid) =>
+        ReadNonNegativeIntAttribute(grid, WordprocessingNamespace + "linePitch") is int pitch && pitch > 0
+            ? OoxUnits.TwipsToPoints(pitch) : null;
 
     private static XDocument? LoadRelatedXmlPart(OoxPackage package, string documentPartName, string relationshipType, out string? relatedPartName, CancellationToken cancellationToken, Action<OoxPdfDiagnostic>? diagnosticSink = null, HashSet<string>? warnedParts = null, IMemoryReservation? modelStorage = null)
     {

@@ -34,7 +34,8 @@ internal sealed record DocxDocumentSettings(
         DocxNoteReferenceSettings.Empty, DocxNoteReferenceSettings.Empty, null, null, HasCompatibilityMode: false);
 }
 
-internal readonly record struct DocxBodyCharacterMetrics(bool IsKnown, double? GridPitchPoints)
+internal readonly record struct DocxBodyCharacterMetrics(
+    bool IsKnown, double? GridPitchPoints, double TrackingPoints = 0d, double? LinePitchPoints = null)
 {
     internal static DocxBodyCharacterMetrics Ordinary { get; } = new(true, null);
 }

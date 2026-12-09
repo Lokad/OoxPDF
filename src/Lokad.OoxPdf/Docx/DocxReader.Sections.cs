@@ -68,8 +68,15 @@ internal sealed partial class DocxReader
             return default;
 
         const double characterSpaceUnitsPerPoint = 4096d;
-        double pitch = NormalCharacterFontSize(styles) + offset / characterSpaceUnitsPerPoint;
-        return pitch > 0d ? new(true, pitch) : default;
+        double tracking = offset / characterSpaceUnitsPerPoint;
+        double pitch = NormalCharacterFontSize(styles) + tracking;
+        if (!(pitch > 0d))
+            return default;
+
+        // snapToChars changes glyph placement beyond adding character spacing.
+        return kind == "linesAndChars"
+            ? new(true, pitch, tracking, ReadLineGridPitch(grid))
+            : new(true, pitch);
     }
 
     private static IReadOnlyList<DocxSectionColumn> ReadSectionColumns(XElement? columns)

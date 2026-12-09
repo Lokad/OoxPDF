@@ -1335,18 +1335,19 @@ internal sealed partial class DocxLayoutEngine
             if (char.IsHighSurrogate(before) || char.IsLowSurrogate(after)) return false;
             if (IsHangulSyllable(before) && IsHangulSyllable(after)) return true;
 
-            bool beforeHan = IsHan(before) || char.IsLowSurrogate(before) && boundary >= 2 &&
+            if (IsKanaNonstarter(after)) return false;
+            bool beforeIdeograph = IsHan(before) || IsKana(before) || char.IsLowSurrogate(before) && boundary >= 2 &&
                 Rune.TryCreate(text[boundary - 2], before, out var previousRune) && IsHan(previousRune.Value);
-            bool afterHan = IsHan(after) || char.IsHighSurrogate(after) && boundary + 1 < text.Length &&
+            bool afterIdeograph = IsHan(after) || IsKana(after) || char.IsHighSurrogate(after) && boundary + 1 < text.Length &&
                 Rune.TryCreate(after, text[boundary + 1], out var followingRune) && IsHan(followingRune.Value);
             bool beforeLatin = char.IsAsciiLetterOrDigit(before);
             bool afterLatin = char.IsAsciiLetterOrDigit(after);
             // Opening punctuation stays with what follows it. Closing punctuation
             // stays with what precedes it. Latin and digit chains remain whole.
-            return beforeHan && (afterHan || afterLatin) ||
-                afterHan && beforeLatin ||
-                (beforeHan || beforeLatin) && IsWideOpeningPunctuation(after) ||
-                (afterHan || afterLatin) && IsWideClosingPunctuation(before);
+            return beforeIdeograph && (afterIdeograph || afterLatin) ||
+                afterIdeograph && beforeLatin ||
+                (beforeIdeograph || beforeLatin) && IsWideOpeningPunctuation(after) ||
+                (afterIdeograph || afterLatin) && IsWideClosingPunctuation(before);
         }
 
         // The ordered path checks spans individually only to decide whether it
@@ -1354,7 +1355,7 @@ internal sealed partial class DocxLayoutEngine
         public static bool MayHaveEastAsianBoundary(string text)
         {
             foreach (char character in text)
-                if (IsHan(character) || IsHangulSyllable(character) || char.IsSurrogate(character) ||
+                if (IsHan(character) || IsKana(character) || IsHangulSyllable(character) || char.IsSurrogate(character) ||
                     IsWideOpeningPunctuation(character) || IsWideClosingPunctuation(character)) return true;
             return false;
         }
@@ -1362,6 +1363,16 @@ internal sealed partial class DocxLayoutEngine
         private static bool IsHan(int value) => value is >= 0x3400 and <= 0x4DBF or
             >= 0x4E00 and <= 0x9FFF or >= 0xF900 and <= 0xFAFF or
             >= 0x20000 and <= 0x2FA1F or >= 0x30000 and <= 0x323AF;
+
+        private static bool IsKana(char value) => value is >= '\u3041' and <= '\u3096' or
+            >= '\u30A1' and <= '\u30FA' || IsKanaNonstarter(value);
+
+        // These Japanese starters stay with their preceding character in strict
+        // line breaking (Unicode UAX #14 CJ and NS).
+        private static bool IsKanaNonstarter(char value) => value is
+            'ぁ' or 'ぃ' or 'ぅ' or 'ぇ' or 'ぉ' or 'っ' or 'ゃ' or 'ゅ' or 'ょ' or 'ゎ' or 'ゕ' or 'ゖ' or
+            'ァ' or 'ィ' or 'ゥ' or 'ェ' or 'ォ' or 'ッ' or 'ャ' or 'ュ' or 'ョ' or 'ヮ' or 'ヵ' or 'ヶ' or
+            'ー' or 'ゝ' or 'ゞ' or 'ヽ' or 'ヾ' or >= '\u31F0' and <= '\u31FF' or >= '\uFF67' and <= '\uFF70';
 
         private static bool IsHangulSyllable(char value) => value is >= '\uAC00' and <= '\uD7A3';
 
