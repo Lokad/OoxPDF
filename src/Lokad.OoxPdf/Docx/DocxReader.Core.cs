@@ -297,6 +297,8 @@ internal sealed partial class DocxReader
             NoColumnBalance = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "noColumnBalance")) == true,
             ShowBreaksInFrames = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "showBreaksInFrames")) == true,
             SuppressSpacingBeforeAfterPageBreak = ReadOnOff(compatibility?.Element(WordprocessingNamespace + "suppressSpBfAfterPgBrk")) == true,
+            UseAdditiveParagraphSpacing =
+                ReadOnOff(compatibility?.Element(WordprocessingNamespace + "doNotUseHTMLParagraphAutoSpacing")) == true,
             GutterAtTop = ReadOnOff(root.Element(WordprocessingNamespace + "gutterAtTop")) == true &&
                 hasMirroredMargins != true &&
                 ReadOnOff(root.Element(WordprocessingNamespace + "bookFoldPrinting")) != true &&

@@ -24,6 +24,7 @@ internal sealed record DocxParagraph(
     DocxParagraphKeepRules KeepRules,
     DocxListLabel? ListLabel)
 {
+    public bool UseAdditiveSpacing { get; init; }
     public DocxParagraphShading? Shading { get; init; }
     public bool HasParagraphBorders { get; init; }
     public DocxParagraphBorder? TextBoxTopBorder { get; init; }
@@ -511,6 +512,7 @@ internal sealed record DocxListLabel(
     // Placement-time font/spacing decisions remain on the actual base run.
     public DocxTextRun? DecorationSource { get; init; }
     public DocxNumberingChange? NumberingChange { get; init; }
+    public string? AbstractNumberId { get; init; }
     public string? JustificationValue { get; init; }
     public bool RightToLeft { get; init; }
     public string DisplayText => (NumberingChange?.PreviousText ?? string.Empty) + Text;

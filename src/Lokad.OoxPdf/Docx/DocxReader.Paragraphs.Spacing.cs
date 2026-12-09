@@ -6,12 +6,12 @@ namespace Lokad.OoxPdf.Docx;
 internal sealed partial class DocxReader
 {
     private static double ResolveParagraphSpacingPoints(DocxResolvedParagraphProperties paragraph,
-        double lineHeight, bool before, double fallback = 0d)
+        double lineHeight, bool before, bool useAdditiveSpacing, double fallback = 0d)
     {
         var spacing = paragraph.Spacing;
         // Select one effective unit after inheritance. Enabled automatic spacing
         // supersedes line and absolute values; line units supersede absolute ones.
-        if (OoxBoolean.IsTrue(before ? spacing.BeforeAutoSpacingValue : spacing.AfterAutoSpacingValue))
+        if (!useAdditiveSpacing && OoxBoolean.IsTrue(before ? spacing.BeforeAutoSpacingValue : spacing.AfterAutoSpacingValue))
         {
             return WordAutomaticParagraphSpacingPoints;
         }

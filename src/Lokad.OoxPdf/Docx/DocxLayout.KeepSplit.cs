@@ -521,12 +521,22 @@ internal sealed partial class DocxLayoutEngine
             previousParagraph!.InlineTextBoxes.Count == 0 && paragraph.InlineTextBoxes.Count == 0;
         double spacingBefore = effective.SpacingBeforePoints * spacingScale;
         double spacingAfter = effective.SpacingAfterPoints * spacingScale;
-        // Word collapses the ordinary gap before suppressing each paragraph's
-        // contribution. Keep raw values available to layout inspection.
-        double beforeContribution = Math.Max(0d, spacingBefore - pendingAfterSpacing);
+        double previousAfter = pendingAfterSpacing;
+        double currentBefore = spacingBefore;
+        if (!paragraph.UseAdditiveSpacing && paragraph.ListLabel?.AbstractNumberId is { } abstractNumberId &&
+            previousParagraph is { ListLabel.AbstractNumberId: { } previousNumberId } && previousNumberId == abstractNumberId)
+        {
+            if (OoxBoolean.IsTrue(previousParagraph.Spacing.AfterAutoSpacingValue)) previousAfter = 0d;
+            if (OoxBoolean.IsTrue(effective.Spacing.BeforeAutoSpacingValue)) currentBefore = 0d;
+        }
+
+        // Collapse the ordinary gap before contextual suppression. The
+        // compatibility setting keeps the two explicit contributions.
+        double beforeContribution = paragraph.UseAdditiveSpacing ? currentBefore : Math.Max(0d, currentBefore - previousAfter);
+        double ordinaryGap = paragraph.UseAdditiveSpacing ? previousAfter + currentBefore : Math.Max(previousAfter, currentBefore);
         double appliedBefore = !admitted || !suppressBefore && !suppressAfter
-            ? (suppressBefore ? 0d : Math.Max(pendingAfterSpacing, spacingBefore))
-            : (suppressAfter ? 0d : pendingAfterSpacing) + (suppressBefore ? 0d : beforeContribution);
+            ? (suppressBefore ? 0d : ordinaryGap)
+            : (suppressAfter ? 0d : previousAfter) + (suppressBefore ? 0d : beforeContribution);
         return new DocxParagraphSpacingProfile(
             pendingAfterSpacing,
             spacingBefore,

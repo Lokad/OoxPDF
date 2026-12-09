@@ -64,6 +64,70 @@ internal static partial class DocxLineSpacingInheritanceTests
         }
     }
 
+    public static void DocxParagraphSpacingUsesCompatibilityAndAbstractListOwnership()
+    {
+        const string word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const string automatic = """w:beforeAutospacing="1" w:afterAutospacing="1" """;
+        foreach (bool additive in new[] { false, true })
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            string body = Paragraph("After", 0, 480) + Paragraph("Before", 240, 0) +
+                Paragraph("Same definition first", 0, 0, 1) + Paragraph("Same definition second", 0, 0, 2) +
+                Paragraph("Other definition", 0, 0, 3);
+            var parts = new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = """
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                      <Relationship Id="lists" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+                    </Relationships>
+                    """,
+                ["word/settings.xml"] = $"""
+                    <w:settings xmlns:w="{word}"><w:compat>
+                      <w:doNotUseHTMLParagraphAutoSpacing w:val="{(additive ? "1" : "0")}"/>
+                      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+                    </w:compat></w:settings>
+                    """,
+                ["word/numbering.xml"] = $"""
+                    <w:numbering xmlns:w="{word}">
+                      {Definition(1)}{Definition(2)}
+                      <w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>
+                      <w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
+                      <w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num>
+                    </w:numbering>
+                    """,
+                ["word/document.xml"] = $"<w:document xmlns:w=\"{word}\"><w:body>{body}</w:body></w:document>"
+            };
+            using var input = TestFixtures.CreateZipPackage(parts);
+            var layout = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(DocxTests.ReadDocx(input, mode), new DocxTests.FamilyWidthTextMeasurer(), default);
+            var lines = layout.Pages.Single().Items.OfType<DocxTextLineLayout>().ToArray();
+            TestAssert.Equal(5, lines.Length);
+            TestAssert.Equal(additive ? 48d : 36d, lines[0].BaselineY - lines[1].BaselineY);
+            TestAssert.Equal(additive ? 12d : 26d, lines[1].BaselineY - lines[2].BaselineY);
+            TestAssert.Equal(12d, lines[2].BaselineY - lines[3].BaselineY);
+            TestAssert.Equal(additive ? 12d : 26d, lines[3].BaselineY - lines[4].BaselineY);
+        }
+
+        static string Paragraph(string text, int before, int after, int? number = null)
+        {
+            string list = number is null ? string.Empty : $"<w:numPr><w:numId w:val=\"{number}\"/></w:numPr>";
+            return $"""
+                <w:p><w:pPr>{list}
+                  <w:spacing w:before="{before}" w:after="{after}" w:line="240" w:lineRule="exact" {(number is null ? "" : automatic)}/>
+                </w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>
+                """;
+        }
+
+        static string Definition(int id) => $"""
+            <w:abstractNum w:abstractNumId="{id}"><w:lvl w:ilvl="0">
+              <w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/>
+            </w:lvl></w:abstractNum>
+            """;
+    }
+
     public static void DocxInheritedLineUnitSpacingSurvivesLaterAbsoluteSpacing()
     {
         const string lineUnits = """w:beforeLines="100" w:afterLines="100" """;

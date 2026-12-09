@@ -460,14 +460,17 @@ internal sealed partial class DocxReader
             }
         }
 
+        // Modern Word uses additive explicit gaps with this setting and
+        // does not generate HTML automatic spacing.
+        bool useAdditiveSpacing = documentSettings is { CompatibilityMode: 15, UseAdditiveParagraphSpacing: true };
         var result = new DocxParagraph(
             runs,
             images,
             authoredParagraphStyleId,
             resolvedParagraph.Alignment ?? DocxTextAlignment.Left,
             resolvedParagraph.AlignmentValue,
-            ResolveParagraphSpacingPoints(resolvedParagraph, paragraphLineHeight, before: true),
-            ResolveParagraphSpacingPoints(resolvedParagraph, paragraphLineHeight, before: false,
+            ResolveParagraphSpacingPoints(resolvedParagraph, paragraphLineHeight, before: true, useAdditiveSpacing),
+            ResolveParagraphSpacingPoints(resolvedParagraph, paragraphLineHeight, before: false, useAdditiveSpacing,
                 fallback: styles.HasParagraphDefaultOwner ? 0d : DocxDefaults.DefaultParagraphAfterSpacingPoints),
             lineSpacingFactor,
             lineSpacing.Points,
@@ -475,6 +478,7 @@ internal sealed partial class DocxReader
             resolvedParagraph.KeepRules,
             listLabel)
         {
+            UseAdditiveSpacing = useAdditiveSpacing,
             Shading = resolvedParagraph.Shading,
             HasParagraphBorders = resolvedParagraph.BorderDeclarations != 0,
             TextBoxTopBorder = !isContinuationFragment && !continuesAfterBreak && resolvedParagraph.BorderDeclarations == 1 &&

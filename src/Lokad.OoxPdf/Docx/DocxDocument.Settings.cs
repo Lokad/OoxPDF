@@ -18,6 +18,7 @@ internal sealed record DocxDocumentSettings(
     public bool NoColumnBalance { get; init; }
     public bool ShowBreaksInFrames { get; init; }
     public bool SuppressSpacingBeforeAfterPageBreak { get; init; }
+    public bool UseAdditiveParagraphSpacing { get; init; }
     public bool GutterAtTop { get; init; }
     public string? MathFontFamily { get; init; }
     public string? MathParagraphAlignmentValue { get; init; }

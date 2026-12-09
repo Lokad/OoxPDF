@@ -62,6 +62,7 @@ internal sealed partial class DocxReader
             numberingLevel.Suffix, numId, level, numberingLevel.Indent, labelStyle)
         {
             NumberingChange = change,
+            AbstractNumberId = abstractId,
             JustificationValue = numberingLevel.JustificationValue,
             RightToLeft = paragraphRightToLeft || numberingLevel.RightToLeft
         };
