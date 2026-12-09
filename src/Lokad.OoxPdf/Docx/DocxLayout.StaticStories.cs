@@ -1257,7 +1257,7 @@ internal sealed partial class DocxLayoutEngine
             segmentX += segmentWidth;
             if (i + 1 < spans.Count)
             {
-                segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].Text);
+                segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].StyleRun, spans[i + 1].Text);
             }
         }
 
@@ -1304,7 +1304,7 @@ internal sealed partial class DocxLayoutEngine
             width += textMeasurer.MeasureText(span.StyleRun, span.Text, layoutFontSize);
             if (i + 1 < spans.Count)
             {
-                width += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].Text);
+                width += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].StyleRun, spans[i + 1].Text);
             }
         }
 

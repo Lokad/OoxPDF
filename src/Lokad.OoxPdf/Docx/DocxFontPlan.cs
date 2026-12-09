@@ -366,7 +366,8 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
     public double MeasureTextBoundary(DocxTextRun left, Rune last, DocxTextRun right, Rune first, double fontSize)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        double spacing = left.EffectiveProperties.CharacterSpacingPoints;
+        double spacing = DocxTextSpacing.CharacterSpacingAfter(left, right);
+        if (left.FittedRun is not null || right.FittedRun is not null) return spacing;
         if (!UsesPairKerning(left) || !UsesPairKerning(right)) return spacing;
 
         // The coverage chain for one run need not include the next run's
@@ -601,6 +602,10 @@ internal sealed class DocxFontPlanTextMeasurer : IDocxTextMeasurer, IDocxLineMet
 
         cancellationToken.ThrowIfCancellationRequested();
         if (runsByReference.TryGetValue(run, out DocxResolvedRunTypeface? fast))
+        {
+            return fast;
+        }
+        if (run.FittedRun is { } fit && runsByReference.TryGetValue(fit.Source, out fast))
         {
             return fast;
         }

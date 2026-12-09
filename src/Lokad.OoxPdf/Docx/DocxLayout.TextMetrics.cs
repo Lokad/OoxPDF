@@ -121,7 +121,8 @@ internal static class DocxTextSpacing
 {
     public static double AddCharacterSpacing(double measuredWidth, DocxTextRun? run, string text)
     {
-        return measuredWidth + CountCharacterSpacingGaps() * (run?.EffectiveProperties.CharacterSpacingPoints ?? 0d);
+        return measuredWidth * (run?.HorizontalTextScale ?? 1d) +
+            CountCharacterSpacingGaps() * (run?.CharacterSpacingPoints ?? 0d);
 
         int CountCharacterSpacingGaps()
         {
@@ -135,16 +136,19 @@ internal static class DocxTextSpacing
         }
     }
 
-    public static double BoundarySpacing(DocxTextRun? left, string leftText, string rightText)
+    public static double BoundarySpacing(DocxTextRun? left, string leftText, DocxTextRun? right, string rightText)
     {
         return leftText.Length == 0 ||
             rightText.Length == 0 ||
             leftText[^1] == '\t' ||
             rightText[0] == '\t'
             ? 0d
-            : left?.EffectiveProperties.CharacterSpacingPoints ?? 0d;
+            : CharacterSpacingAfter(left, right);
     }
 
+    public static double CharacterSpacingAfter(DocxTextRun? left, DocxTextRun? right) =>
+        left?.FittedRun is { } fit && !ReferenceEquals(fit.GroupStart, right?.FittedRun?.GroupStart)
+            ? 0d : left?.CharacterSpacingPoints ?? 0d;
 }
 
 internal static class DocxLineMetrics
@@ -601,7 +605,7 @@ internal sealed class MissingFontRoutingMeasurer(IDocxTextMeasurer? inner, DocxF
     public double MeasureTextBoundary(DocxTextRun left, Rune last, DocxTextRun right, Rune first, double fontSize) =>
         inner is not null && !fallbackFaces.ContainsKey(left) && !fallbackFaces.ContainsKey(right)
             ? inner.MeasureTextBoundary(left, last, right, first, fontSize)
-            : left.EffectiveProperties.CharacterSpacingPoints;
+            : DocxTextSpacing.CharacterSpacingAfter(left, right);
 
     public double MeasureSingleLineHeight(DocxTextRun? run, double fontSize)
     {

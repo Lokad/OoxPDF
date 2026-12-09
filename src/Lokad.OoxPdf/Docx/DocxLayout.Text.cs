@@ -408,7 +408,8 @@ internal sealed partial class DocxLayoutEngine
             segmentX = AddJustifiedSpanSegments(span, segmentX, extraPerSpace, fontSize, textMeasurer, segments, ref hasPrecedingContent);
             if (i + 1 < drawableSpans.Count)
             {
-                segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, drawableSpans[i + 1].Text);
+                segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text,
+                    drawableSpans[i + 1].StyleRun, drawableSpans[i + 1].Text);
             }
         }
 
@@ -582,7 +583,7 @@ internal sealed partial class DocxLayoutEngine
                 span.SpaceAdvanceAdjustment);
             if (i + 1 < spans.Count)
             {
-                segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].Text);
+                segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].StyleRun, spans[i + 1].Text);
             }
         }
 
@@ -618,7 +619,7 @@ internal sealed partial class DocxLayoutEngine
                 baselineOffset,
                 SourceTextRunIndex: sourceTextRunIndex,
                 SourceTextOffsetInRun: sourceTextOffsetInRun, PdfCharacterSpacing: 0d, PdfCharacterSpacingSource: DocxTextStateCharacterSpacingSource.None, CompensatePdfCharacterSpacing: true, Role: DocxTextSegmentRole.Text));
-            segmentX += spaceWidth + DocxTextSpacing.BoundarySpacing(styleRun, spaceText, text[leadingSpaces..]);
+            segmentX += spaceWidth + DocxTextSpacing.BoundarySpacing(styleRun, spaceText, styleRun, text[leadingSpaces..]);
 
             string bodyText = text[leadingSpaces..];
             double bodyWidth = textMeasurer.MeasureText(styleRun, bodyText, fontSize);
@@ -668,7 +669,7 @@ internal sealed partial class DocxLayoutEngine
             width += textMeasurer.MeasureText(span.StyleRun, span.Text, spanFontSize) + span.SpaceAdvanceAdjustment;
             if (i + 1 < spans.Count)
             {
-                width += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].Text);
+                width += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, spans[i + 1].StyleRun, spans[i + 1].Text);
             }
         }
 

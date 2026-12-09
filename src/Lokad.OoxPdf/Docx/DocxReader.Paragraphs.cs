@@ -1228,6 +1228,16 @@ internal sealed partial class DocxReader
 
             void PublishRun(RunDrawings drawings)
             {
+                if (runs.Count == firstRun + 1 && complexFieldStack.Count == 0 &&
+                    resolvedParagraph.RightToLeft != true && effectiveRevisions.Count == 0 &&
+                    ReferenceEquals(run.Parent, paragraph) && paragraph.Parent?.Name == WordprocessingNamespace + "body" &&
+                    runProperties?.Element(WordprocessingNamespace + "fitText") is { } fit &&
+                    DocxRunFitSpec.Read(fit, WordprocessingNamespace) is { } spec &&
+                    run.Elements().All(child => child.Name == WordprocessingNamespace + "rPr" ||
+                        child.Name == WordprocessingNamespace + "t"))
+                {
+                    runs[firstRun] = runs[firstRun] with { FitText = spec };
+                }
                 IReadOnlyList<DocxInlineImage> pictures = drawings.Pictures;
                 inlineTextBoxes.AddRange(drawings.TextBoxes);
                 if (inlineReferences.Count > firstReference &&

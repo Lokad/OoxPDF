@@ -31,7 +31,8 @@ internal sealed partial class DocxRenderer
         {
             graphics.DrawGlyphText(resource.Name, plan.PdfFontSize, x, baselineY, color.Red, color.Green,
                 color.Blue, positioningArray, syntheticItalic, plan.PdfCharacterSpacing, textRenderingMode: 0,
-                strokeRed: 0, strokeGreen: 0, strokeBlue: 0, strokeWidth: 0d, isPositioned: true);
+                strokeRed: 0, strokeGreen: 0, strokeBlue: 0, strokeWidth: 0d, isPositioned: true,
+                horizontalScale: plan.HorizontalScale);
         }
     }
 
@@ -44,7 +45,8 @@ internal sealed partial class DocxRenderer
         double scale = size / font.UnitsPerEm;
         double x = WrittenPoint(segment.X), y = WrittenPoint(segment.BaselineY);
         double boldShift = segment.SyntheticBold ? WrittenPoint(segment.X + SyntheticBoldTextShiftPoints) - x : 0d;
-        double shear = segment.SyntheticItalic ? PdfGraphicsBuilder.SyntheticItalicShear : 0d;
+        double horizontalScale = Math.Round(plan.HorizontalScale, 9);
+        double shear = segment.SyntheticItalic ? WrittenPoint(PdfGraphicsBuilder.SyntheticItalicShear * horizontalScale) : 0d;
         double spacing = double.Parse(PdfGraphicsBuilder.FormatGlyphCharacterSpacing(plan.PdfCharacterSpacing),
             CultureInfo.InvariantCulture);
 
@@ -54,9 +56,9 @@ internal sealed partial class DocxRenderer
             if (!font.TryGetGlyphBounds(glyph, out var bounds))
                 return !font.IsEmptyTrueTypeGlyph(glyph) && observe(null, 0d, glyph);
             if (bounds.XMin >= bounds.XMax || bounds.YMin >= bounds.YMax) return false;
-            double origin = x + advance * size / 1000d + index * spacing;
-            double left = origin + (bounds.XMin + shear * bounds.YMin) * scale;
-            double right = origin + (bounds.XMax + shear * bounds.YMax) * scale + boldShift;
+            double origin = x + (advance * size / 1000d + index * spacing) * horizontalScale;
+            double left = origin + (bounds.XMin * horizontalScale + shear * bounds.YMin) * scale;
+            double right = origin + (bounds.XMax * horizontalScale + shear * bounds.YMax) * scale + boldShift;
             double bottom = y + bounds.YMin * scale;
             return observe(new PdfRectangle(left, bottom, right - left, (bounds.YMax - bounds.YMin) * scale), origin, glyph);
         };

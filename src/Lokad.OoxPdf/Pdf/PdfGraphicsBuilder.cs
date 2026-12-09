@@ -6,6 +6,7 @@ namespace Lokad.OoxPdf.Pdf;
 internal sealed class PdfGraphicsBuilder
 {
     internal const double SyntheticItalicShear = 0.213d;
+    internal const string HorizontalTextScaleFormat = "0.#########";
 
     private readonly StringBuilder builder = new();
     private readonly List<PdfExtGStateResource> extGStates = [];
@@ -501,7 +502,8 @@ internal sealed class PdfGraphicsBuilder
         byte strokeBlue,
         double strokeWidth,
         int textRotationQuarterTurns = 0,
-        bool isPositioned = false)
+        bool isPositioned = false,
+        double horizontalScale = 1d)
     {
         string textOperator = isPositioned ? glyphOperand + " TJ" : '<' + glyphOperand + "> Tj";
         string name = PdfEmbeddedFont.SanitizeName(fontResourceName);
@@ -509,11 +511,12 @@ internal sealed class PdfGraphicsBuilder
         string spacing = FormatGlyphCharacterSpacing(characterSpacing);
         string xPosition = PdfDocumentWriter.FormatNumber(x), yPosition = PdfDocumentWriter.FormatNumber(y);
         string stroke = textRenderingMode is 1 or 2 ? PdfDocumentWriter.FormatNumber(strokeWidth) : string.Empty;
-        string shear = textRotationQuarterTurns == 0 ? PdfDocumentWriter.FormatNumber(italic ? SyntheticItalicShear : 0d) : string.Empty;
+        string scale = horizontalScale == 1d ? "1" : PdfDocumentWriter.FormatNumber(horizontalScale, HorizontalTextScaleFormat);
+        string shear = textRotationQuarterTurns == 0 ? PdfDocumentWriter.FormatNumber(italic ? SyntheticItalicShear * horizontalScale : 0d) : string.Empty;
         // Fixed operators, byte colors, quarter turns and line endings fit in
         // 128 characters; all variable-length tokens are counted separately.
         AdmitTextConstruction(128L + textOperator.Length + name.Length + size.Length + spacing.Length +
-            xPosition.Length + yPosition.Length + stroke.Length + shear.Length);
+            xPosition.Length + yPosition.Length + stroke.Length + shear.Length + scale.Length - 1);
         RegisterFontUse(fontResourceName);
         builder.AppendLine("BT");
         SetFillRgb(red, green, blue);
@@ -530,7 +533,7 @@ internal sealed class PdfGraphicsBuilder
 
         if (textRotationQuarterTurns == 0)
         {
-            builder.Append("1 0 ").Append(shear).Append(" 1 ").Append(xPosition).Append(' ').Append(yPosition).AppendLine(" Tm");
+            builder.Append(scale).Append(" 0 ").Append(shear).Append(" 1 ").Append(xPosition).Append(' ').Append(yPosition).AppendLine(" Tm");
         }
         else
         {

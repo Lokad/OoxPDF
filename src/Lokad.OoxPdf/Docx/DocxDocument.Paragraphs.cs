@@ -625,6 +625,9 @@ internal sealed record DocxTextRun(
     public bool ForceComplexScript { get; init; }
     public string? KerningMinimumHalfPointsValue { get; init; }
     public bool PairKerningEnabled { get; init; } = true;
+    public DocxRunFitSpec? FitText { get; init; }
+    public DocxFittedRun? FittedRun { get; init; }
+    public double HorizontalTextScale => FittedRun?.Scale ?? 1d;
     // Retained from an explicit footnoteRef/endnoteRef in the related story;
     // ordinary text and custom marks never acquire this role from their value/style.
     public bool IsAutomaticNoteStoryMarker { get; init; }

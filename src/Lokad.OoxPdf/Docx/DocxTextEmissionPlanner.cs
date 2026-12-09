@@ -13,6 +13,7 @@ internal readonly record struct DocxTextEmissionPlan(
 {
     public bool PairKerningEnabled { get; init; } = true;
     public double? NominalAdvanceFontSize { get; init; }
+    public double HorizontalScale { get; init; } = 1d;
 }
 
 internal enum DocxTextStateCharacterSpacingSource
@@ -111,6 +112,7 @@ internal static class DocxTextEmissionPlanner
             resolvedSource)
         {
             PairKerningEnabled = style.PairKerningEnabled,
+            HorizontalScale = style.HorizontalTextScale,
             NominalAdvanceFontSize = style.UseLogicalSizeForPdfAdvances
                 ? layoutFontSize : null
         };
@@ -255,10 +257,10 @@ internal static class DocxTextEmissionPlanner
         double pairAdjustment = plan.NominalAdvanceFontSize is { } pairSize && plan.PairKerningEnabled
             ? embedded.MeasureTextPoints(text, pairSize, kerningEnabled: true) -
                 embedded.MeasureTextPoints(text, pairSize, kerningEnabled: false) - kerningAdjustmentTotal : 0d;
-        double plannedEmittedAdvance = roundedPdfWidth +
+        double plannedEmittedAdvance = (roundedPdfWidth +
             kerningAdjustmentTotal +
             positioningCharacterSpacingGapTotal +
-            textStateCharacterSpacingGapTotal + nominalAdjustment + pairAdjustment;
+            textStateCharacterSpacingGapTotal + nominalAdjustment + pairAdjustment) * plan.HorizontalScale;
         double naturalResidual = layoutWidth - naturalPdfWidth;
         double roundedResidual = layoutWidth - roundedPdfWidth;
         return new(

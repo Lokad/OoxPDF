@@ -141,7 +141,8 @@ internal sealed partial class DocxRenderer
 
     private static DocxRunFontResource? ResolveFontResource(DocxTextRun run, DocxFontResources fontResources)
     {
-        return fontResources.RunResources.TryGetValue(run, out DocxRunFontResource? resource)
+        return (fontResources.RunResources.TryGetValue(run, out DocxRunFontResource? resource) ||
+            run.FittedRun is { } fit && fontResources.RunResources.TryGetValue(fit.Source, out resource))
             ? resource
             : fontResources.Fallback;
     }
@@ -212,7 +213,8 @@ internal sealed partial class DocxRenderer
     {
         if (segment.IsTerminalLineSpace ||
             string.IsNullOrEmpty(segment.Text) ||
-            !fontResources.FallbackChains.TryGetValue(segment.StyleRun, out IReadOnlyList<DocxFallbackFontEntry>? chain) ||
+            !(fontResources.FallbackChains.TryGetValue(segment.StyleRun, out IReadOnlyList<DocxFallbackFontEntry>? chain) ||
+                segment.StyleRun.FittedRun is { } fit && fontResources.FallbackChains.TryGetValue(fit.Source, out chain)) ||
             chain.Count <= 1)
         {
             emissionSegments.Add(segment);

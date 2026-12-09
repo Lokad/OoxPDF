@@ -532,6 +532,7 @@ internal sealed partial class DocxRenderer
     {
         cancellationToken.ThrowIfCancellationRequested();
         var fonts = initialFonts ?? await PrepareFontResourcesCoreAsync(document, resolver, diagnostics, cancellationToken, context.CommentMarkerLabels is not null, pageCount, fontCache).ConfigureAwait(false);
+        document = DocxRunFit.Apply(document, fonts, cancellationToken);
         var first = CreatePlainFootnoteTextLayout(document, fonts, context, geometry, cancellationToken, pageCount);
         DocxDocument adjusted = document;
         IReadOnlyDictionary<string, int> originalPages = new Dictionary<string, int>();

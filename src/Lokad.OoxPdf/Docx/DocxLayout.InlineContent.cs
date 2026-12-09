@@ -1391,7 +1391,7 @@ internal sealed partial class DocxLayoutEngine
             var after = afterSpans[0];
             if (!ReferenceEquals(before.StyleRun, after.StyleRun) &&
                 !HaveSameInlineMeasurementState(before.StyleRun, after.StyleRun))
-                return DocxTextSpacing.BoundarySpacing(before.StyleRun, before.Text, after.Text);
+                return DocxTextSpacing.BoundarySpacing(before.StyleRun, before.Text, after.StyleRun, after.Text);
             // Source-run boundaries with unchanged measurement state do not
             // reset pair kerning. Keep their separate annotation/source owners.
             // Decode complete Unicode scalars, including
@@ -1462,7 +1462,8 @@ internal sealed partial class DocxLayoutEngine
                             segmentX = AddJustifiedSpanSegments(span, segmentX, extraPerSpace, fontSize,
                                 RequireTextMeasurer(), segments, ref hasPrecedingContent);
                             if (spanIndex + 1 < fragment.Text.Count)
-                                segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text, fragment.Text[spanIndex + 1].Text);
+                                segmentX += DocxTextSpacing.BoundarySpacing(span.StyleRun, span.Text,
+                                    fragment.Text[spanIndex + 1].StyleRun, fragment.Text[spanIndex + 1].Text);
                         }
                         current[index] = fragment with { Advance = fragment.Advance + count * extraPerSpace, TextSegments = segments };
                     }
