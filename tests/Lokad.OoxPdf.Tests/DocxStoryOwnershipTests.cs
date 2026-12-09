@@ -37,6 +37,50 @@ internal static class DocxStoryOwnershipTests
         }
     }
 
+    public static void DocxImportedBlocksReportOmissionsInTheirSelectedParts()
+    {
+        const string id = "DOCX_UNSUPPORTED_ALT_CHUNK";
+        const string headerPartName = "word/unused-header.xml";
+        foreach (var mode in Modes)
+        foreach (var source in new[] { "selected-header", "unselected-header" })
+        {
+            var baseline = Render(Case(source), mode);
+            Mutate(source, (parts, xml) =>
+            {
+                var body = xml.Root!.Element(W + "body")!;
+                body.AddFirst(Import(), Import());
+                var header = Xml(parts, headerPartName);
+                header.Root!.AddFirst(Import(), Import());
+                parts[headerPartName] = Bytes(header);
+            }, path =>
+            {
+                var actual = Render(path, mode);
+                string[] expectedParts = source == "selected-header"
+                    ? ["/word/document.xml", "/" + headerPartName]
+                    : ["/word/document.xml"];
+                var warnings = actual.Diagnostics.Where(diagnostic => diagnostic.Id == id).ToArray();
+                TestAssert.Equal(string.Join(",", expectedParts), string.Join(",", warnings.Select(warning => warning.PartName)));
+                TestAssert.True(warnings.All(warning => warning.Severity == OoxPdfSeverity.Warning && warning.Fallback == "Ignored"),
+                    "Each selected source part must warn that its imported content was omitted.");
+                TestAssert.Equal(string.Join("\n", baseline.Pages.Select(page => page.Content)),
+                    string.Join("\n", actual.Pages.Select(page => page.Content)));
+            });
+
+            if (source == "unselected-header")
+            {
+                Mutate(source, (_, xml) => xml.Root!.Element(W + "body")!.AddFirst(
+                    new XElement(W + "del", new XAttribute(W + "id", "42"), Import())), path =>
+                {
+                    var actual = Render(path, mode);
+                    TestAssert.Equal(mode == OoxPdfDocxMarkupMode.Final ? 0 : 1,
+                        actual.Diagnostics.Count(diagnostic => diagnostic.Id == id));
+                });
+            }
+        }
+
+        static XElement Import() => new(W + "altChunk", new XAttribute(R + "id", "importedContent"));
+    }
+
     public static void DocxStoryOwnershipSharesTypedInternalHeaderFooterSelection()
     {
         foreach (var mode in Modes)

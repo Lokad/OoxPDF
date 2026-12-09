@@ -56,7 +56,7 @@ internal sealed partial class DocxReader
         void Emit(string id, string feature, string diagnosticPartName = "", string fallback = "Ignored")
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string key = id is "DOCX_UNSUPPORTED_EQUATION" or "DOCX_UNSUPPORTED_SYMBOL" or
+            string key = id is "DOCX_UNSUPPORTED_EQUATION" or "DOCX_UNSUPPORTED_SYMBOL" or "DOCX_UNSUPPORTED_ALT_CHUNK" or
                 "DOCX_INLINE_BIDI_APPROXIMATION" or "DOCX_POSITIONAL_TAB_APPROXIMATION" or "DOCX_PHONETIC_GUIDE_APPROXIMATION" or
                 "DOCX_UNSUPPORTED_VML"
                 ? id + "\0" + diagnosticPartName : id;
@@ -81,6 +81,16 @@ internal sealed partial class DocxReader
         // Related-story payloads render, so they diagnose with their own part provenance.
         void EmitStaticPayloadDiagnostics(XDocument probeDocument, string probePartName, int? knownEquationSourceCount = null)
         {
+            foreach (XElement import in EnumerateDrawingPayload(probeDocument, WordprocessingNamespace + "altChunk", cancellationToken))
+            {
+                if (IsInsideExcludedRevisionContainer(import, revisionFilteringMarkupMode) ||
+                    import.Ancestors(WordprocessingNamespace + "tr").Any(row => !IsIncludedTableRow(row, revisionFilteringMarkupMode, cancellationToken)))
+                    continue;
+
+                Emit("DOCX_UNSUPPORTED_ALT_CHUNK", "alternate-format imported content", probePartName);
+                break;
+            }
+
             foreach (XElement symbol in probeDocument.Descendants(WordprocessingNamespace + "sym"))
             {
                 cancellationToken.ThrowIfCancellationRequested();

@@ -229,6 +229,9 @@ or sits alone on the line after a terminal soft break.
   complete result runs within a paragraph.
 - General field execution, external images, floating charts, SmartArt, OLE and
   macros are unsupported. Other fields can retain usable saved results.
+- Alternate-format blocks such as imported HTML are omitted with
+  `DOCX_UNSUPPORTED_ALT_CHUNK`. Convert them to ordinary Word paragraphs
+  before conversion to include their content.
 
 ## PPTX
 
