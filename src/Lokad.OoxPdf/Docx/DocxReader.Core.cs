@@ -884,7 +884,8 @@ internal sealed partial class DocxReader
         if (owner?.Name != w + "p") return null;
         // These rectangles resolve their source through the measured paragraph.
         // Frames that inspect adjacent XML blocks still require a direct parent.
-        bool usesStoredParagraphOwner = unwrappedBody || wrapsOwner || bodyForeground || frame == WrapRectangleFrame.Cell;
+        bool usesStoredParagraphOwner = unwrappedBody || wrapsOwner || bodyForeground ||
+            frame is WrapRectangleFrame.Cell or WrapRectangleFrame.Header;
         var container = usesStoredParagraphOwner ? DocxSourceXml.FindInlineSourceOwner(owner, token) : owner.Parent;
         if (container?.Name != w + (cell ? "tc" : body ? "body" : "hdr") ||
             !cellBackground && !IsAbsentOrFalseDrawingFlag(anchor.Attribute("behindDoc")) ||

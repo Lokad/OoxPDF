@@ -302,6 +302,8 @@ internal static partial class DocxHeaderFooterTests
             var beside = Render(square);
             var below = Render(topBottom);
             TestAssert.Equal(beside.Content, Render(square, emptyTextBox: true).Content);
+            TestAssert.Equal(beside.Content, Render(square, storedOwner: true).Content);
+            TestAssert.Equal(below.Content, Render(topBottom, storedOwner: true).Content);
             foreach (var (page, side) in new[] { (beside, true), (below, false) })
             {
                 var glyphs = PortableRenderingTests.ReadPaintedSourceLabels(page, labels);
@@ -316,13 +318,15 @@ internal static partial class DocxHeaderFooterTests
                     "Only the taller header reserves more body space, keeping the body below its final line.");
             }
             TestAssert.Equal(noShape.Content, Render(square, width: 490, expectIgnored: true).Content);
+            TestAssert.Equal(noShape.Content, Render(square, width: 490, expectIgnored: true, storedOwner: true).Content);
             TestAssert.Equal(noShape.Content, Render(square, top: 100, expectIgnored: true).Content);
             TestAssert.Equal(noShape.Content, Render(square, effectRight: -100, expectIgnored: true).Content);
             TestAssert.Equal(Render(null, bodyInRightMargin: true).Content,
                 Render(square, width: 58, top: 65, left: 550, bodyInRightMargin: true, expectIgnored: true).Content);
 
             PdfPage Render(string? wrap, bool emptyTextBox = false, int width = 150, int top = 26,
-                int left = 60, int effectRight = 0, bool bodyInRightMargin = false, bool expectIgnored = false)
+                int left = 60, int effectRight = 0, bool bodyInRightMargin = false, bool expectIgnored = false,
+                bool storedOwner = false)
             {
                 const string types = "<Override PartName=\"/word/header.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>"
                     + "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>";
@@ -340,6 +344,9 @@ internal static partial class DocxHeaderFooterTests
                     """;
                 string bodyFormatting = bodyInRightMargin
                     ? "<w:ind w:right=\"-1200\"/><w:jc w:val=\"right\"/>" : "";
+                string owner = Paragraph(labels[2], anchor);
+                if (storedOwner)
+                    owner = $"<w:sdt><w:sdtPr><w:richText/></w:sdtPr><w:sdtContent>{owner}</w:sdtContent></w:sdt>";
                 using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
                 {
                     ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>", types + "</Types>", StringComparison.Ordinal),
@@ -358,7 +365,7 @@ internal static partial class DocxHeaderFooterTests
                         """,
                     ["word/header.xml"] = $$"""
                         <w:hdr xmlns:w="{{WordprocessingNamespace}}" xmlns:wp="{{WordprocessingDrawingNamespace}}" xmlns:a="{{DrawingNamespace}}" xmlns:wps="{{WordprocessingShapeNamespace}}">
-                          {{Paragraph(labels[0])}}{{Paragraph(labels[1])}}{{Paragraph(labels[2], anchor)}}
+                          {{Paragraph(labels[0])}}{{Paragraph(labels[1])}}{{owner}}
                         </w:hdr>
                         """,
                     ["word/settings.xml"] = $$"""
