@@ -2321,6 +2321,7 @@ internal static partial class PptxShapesTests
         var source = ReadAuthoredGradientShape();
         var direct = Render();
         var inherited = Render("grpFill");
+        var croppedDirect = Render(halfHeight: true);
         var cropped = Render("grpFill", halfHeight: true);
 
         TestAssert.Equal(0, direct.Diagnostics.Count);
@@ -2332,7 +2333,8 @@ internal static partial class PptxShapesTests
         TestAssert.Contains($"216 198 288 180 re W n /{shading.ResourceName} sh", Compact(inherited.Page));
 
         var croppedShading = cropped.Page.Shadings.Single();
-        TestAssert.Equal(shading.Shading.ResourceKey, croppedShading.Shading.ResourceKey);
+        TestAssert.Equal(croppedDirect.Page.Shadings.Single().Shading.ResourceKey, croppedShading.Shading.ResourceKey);
+        TestAssert.Equal(croppedDirect.Page.Content, cropped.Page.Content);
         string croppedPaint = Compact(cropped.Page);
         TestAssert.Contains($"216 288 288 90 re W n /{croppedShading.ResourceName} sh Q", croppedPaint);
         TestAssert.Contains("sh Q 1 0 1 RG 2 w", croppedPaint);
@@ -2340,6 +2342,10 @@ internal static partial class PptxShapesTests
 
         var horizontal = Render("grpFill", angle: 0);
         var implicitHorizontal = Render("grpFill", angle: null);
+        var outsideSibling = Render("grpFill", angle: 0, addOutsideSibling: true);
+        var sharedShading = (PdfAxialShading)outsideSibling.Page.Shadings.Single().Shading;
+        TestAssert.Equal(216d, sharedShading.X0);
+        TestAssert.Equal(612d, sharedShading.X1);
         TestAssert.Equal(0, horizontal.Diagnostics.Count);
         TestAssert.Equal(0, implicitHorizontal.Diagnostics.Count);
         TestAssert.Equal(horizontal.Page.Content, implicitHorizontal.Page.Content);
@@ -2366,7 +2372,7 @@ internal static partial class PptxShapesTests
 
         (PdfPage Page, IReadOnlyList<OoxPdfDiagnostic> Diagnostics) Render(
             string? inheritedFill = null, bool halfHeight = false, bool mixedAlpha = false,
-            int? angle = 5400000, bool pathShade = false) =>
+            int? angle = 5400000, bool pathShade = false, bool addOutsideSibling = false) =>
             RenderAuthoredGradientShape(source, editShape: properties =>
             {
                 var shape = properties.Parent!;
@@ -2401,6 +2407,18 @@ internal static partial class PptxShapesTests
                     gradient.ReplaceWith(new XElement(a + inheritedFill));
                 shape.ReplaceWith(group);
                 group.Add(shape);
+                if (addOutsideSibling)
+                {
+                    var sibling = new XElement(shape);
+                    sibling.Element(p + "nvSpPr")?.Element(p + "cNvPr")?.SetAttributeValue("id", 101);
+                    var siblingProperties = sibling.Element(p + "spPr")!;
+                    var siblingFrame = siblingProperties.Element(a + "xfrm")!;
+                    siblingFrame.Element(a + "off")!.SetAttributeValue("x", 6858000);
+                    siblingFrame.Element(a + "ext")!.SetAttributeValue("cx", 914400);
+                    siblingProperties.Element(a + "grpFill")!.ReplaceWith(
+                        new XElement(a + "solidFill", new XElement(a + "srgbClr", new XAttribute("val", "00A000"))));
+                    group.Add(sibling);
+                }
             });
 
         static string Compact(PdfPage page) => Regex.Replace(page.Content, @"\s+", " ");

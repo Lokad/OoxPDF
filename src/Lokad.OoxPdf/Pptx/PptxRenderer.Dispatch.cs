@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Lokad.OoxPdf.Diagnostics;
 using Lokad.OoxPdf.Fonts;
 using Lokad.OoxPdf.Ooxml;
@@ -75,15 +76,22 @@ internal sealed partial class PptxRenderer
                 else if (node.Kind == PptxSceneNodeKind.Group)
                 {
                     AddNodeHyperlinkAnnotation(node, context, sourcePartName, transform, linkAnnotations, reportedHyperlinkIds);
-                    // Bound the paint to its owner in the parent coordinate system.
-                    // The group's child transform is only for positioning descendants.
-                    ShapeBounds? childFillBounds = PptxSceneBuilder.ReadOwnGroupFill(node.Source)?.Name.LocalName switch
+                    XElement? ownFill = PptxSceneBuilder.ReadOwnGroupFill(node.Source);
+                    GroupTransform childTransform = transform.Combine(ToGroupTransform(node.GroupTransform));
+                    ShapeBounds? childFillBounds = ownFill?.Name.LocalName switch
                     {
                         "gradFill" or "blipFill" => node.Bounds is { Width: > 0, Height: > 0 } bounds
                             ? transform.Apply(ToShapeBounds(bounds)) : null,
                         null or "grpFill" => groupFillBounds,
                         _ => null
                     };
+                    if (ownFill?.Name == DrawingNamespace + "gradFill" &&
+                        childFillBounds is { HasTransform: false } &&
+                        OoxXml.ReadOptionalLong(ownFill.Element(DrawingNamespace + "lin"), "ang", 0L) % 5400000L == 0L)
+                    {
+                        childFillBounds = MeasureGroupGradientContentBounds(node.Children, childTransform, cancellationToken)
+                            ?? childFillBounds;
+                    }
                     imageIndex = await RenderOrderedSceneNodesAsync(
                         node.Children,
                         context,
@@ -96,7 +104,7 @@ internal sealed partial class PptxRenderer
                         sourcePartName,
                         sourceColorMap,
                         imageIndex,
-                        transform.Combine(ToGroupTransform(node.GroupTransform)),
+                        childTransform,
                         renderPlaceholders,
                         cancellationToken,
                         childFillBounds).ConfigureAwait(false);

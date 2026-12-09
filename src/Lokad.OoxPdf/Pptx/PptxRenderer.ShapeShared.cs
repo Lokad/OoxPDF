@@ -28,6 +28,63 @@ internal sealed partial class PptxRenderer
             group.FlipVertical);
     }
 
+    private static ShapeBounds? MeasureGroupGradientContentBounds(IReadOnlyList<PptxSceneNode> nodes,
+        GroupTransform transform, CancellationToken cancellationToken)
+    {
+        if (nodes.Count == 0 || transform is not
+            { ScaleX: 1d, ScaleY: 1d, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false })
+            return null;
+
+        // A group shade spans the positioned contents, including siblings
+        // with their own paint. Preserve the authored frame for other geometry.
+        long left = long.MaxValue, top = long.MaxValue, right = long.MinValue, bottom = long.MinValue;
+        foreach (PptxSceneNode node in nodes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            ShapeBounds? childBounds;
+            try
+            {
+                if (node.Kind == PptxSceneNodeKind.Group)
+                {
+                    childBounds = MeasureGroupGradientContentBounds(node.Children,
+                        transform.Combine(ToGroupTransform(node.GroupTransform)), cancellationToken);
+                }
+                else if (node is
+                    {
+                        Kind: PptxSceneNodeKind.Shape,
+                        IsPlaceholder: false,
+                        Shape: { Preset: "rect", HasCustomGeometry: false },
+                        Bounds: { WidthEmu: > 0, HeightEmu: > 0, RotationDegrees: 0d, FlipHorizontal: false, FlipVertical: false } bounds
+                    })
+                {
+                    childBounds = transform.Apply(ToShapeBounds(bounds));
+                }
+                else
+                {
+                    return null;
+                }
+            }
+            catch (InvalidDataException)
+            {
+                // The normal paint pass still handles any invalid child in its own scope.
+                return null;
+            }
+
+            if (childBounds is not { } child || child.X > long.MaxValue - child.Width ||
+                child.Y > long.MaxValue - child.Height)
+                return null;
+            left = Math.Min(left, child.X);
+            top = Math.Min(top, child.Y);
+            right = Math.Max(right, child.X + child.Width);
+            bottom = Math.Max(bottom, child.Y + child.Height);
+        }
+
+        Int128 width = (Int128)right - left, height = (Int128)bottom - top;
+        if (width > long.MaxValue || height > long.MaxValue)
+            return null;
+        return new ShapeBounds(left, top, (long)width, (long)height, 0d, FlipHorizontal: false, FlipVertical: false);
+    }
+
     private static ShapeBounds MapShapeLeafBounds(PptxSceneNode node, ShapeBounds bounds, GroupTransform transform)
     {
         bool swapScaleAxes = node is
