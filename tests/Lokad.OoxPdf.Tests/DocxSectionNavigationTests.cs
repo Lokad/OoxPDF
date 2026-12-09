@@ -1190,6 +1190,7 @@ internal static class DocxSectionNavigationTests
             TestAssert.Equal(Baseline(ordinary, subject), Baseline(framed, subject));
             TestAssert.Equal(20d, Gap(ordinary, greeting, framed, greeting));
             TestAssert.Equal(20d, Gap(framed, greeting, framed, following));
+            TestAssert.Equal(framed.Content, Render(width: 9100, stored: true).Single().Content);
             TestAssert.Equal(10d, Gap(framed, greeting, lower, greeting));
             TestAssert.Equal(10d, Gap(framed, following, lower, following));
             TestAssert.Equal(ordinary.Content, Paint(width: 4000).Content);
@@ -1200,10 +1201,14 @@ internal static class DocxSectionNavigationTests
             PdfPage[] shortFramed = Render(width: 9100, pageHeight: 5400, followerRepeats: 9);
             TestAssert.True(shortOrdinary.Select(page => page.Content).SequenceEqual(shortFramed.Select(page => page.Content)),
                 "A follower that needs more room retains ordinary page admission.");
+            var shortStored = Render(width: 9100, pageHeight: 5400, followerRepeats: 9, stored: true);
+            TestAssert.True(shortOrdinary.Select(page => page.Content).SequenceEqual(shortStored.Select(page => page.Content)),
+                "Storing the frame keeps the same follower admission.");
 
             PdfPage Paint(int? width, int height = 400, int offset = 400) => Render(width, height, offset).Single();
 
-            PdfPage[] Render(int? width, int height = 400, int offset = 400, int pageHeight = 16000, int followerRepeats = 1)
+            PdfPage[] Render(int? width, int height = 400, int offset = 400, int pageHeight = 16000, int followerRepeats = 1,
+                bool stored = false)
             {
                 XElement Section(bool incoming) => new(W + "sectPr",
                     incoming ? new XElement(W + "type", new XAttribute(W + "val", "continuous")) : null,
@@ -1233,7 +1238,8 @@ internal static class DocxSectionNavigationTests
                     ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
                     ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
                     ["word/document.xml"] = new XElement(W + "document", new XElement(W + "body",
-                        TextParagraph("Above subject"), table, carrier,
+                        TextParagraph("Above subject"), table,
+                        stored ? new XElement(W + "customXml", new XAttribute(W + "element", "carrier"), carrier) : carrier,
                         TextParagraph(string.Join(' ', Enumerable.Repeat(following, followerRepeats))), Section(incoming: true))).ToString()
                 });
                 return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, mode), null, default).ToBlockingEnumerable().ToArray();
