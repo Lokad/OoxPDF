@@ -16,7 +16,8 @@ internal sealed partial class PptxSceneBuilder
         XElement? extents = transform?.Element(DrawingNamespace + "ext");
         XElement? childOffset = transform?.Element(DrawingNamespace + "chOff");
         XElement? childExtents = transform?.Element(DrawingNamespace + "chExt");
-        if (transform is null || offset is null || extents is null || childOffset is null)
+        if (transform is null || offset is null || extents is null ||
+            (childOffset is null && childExtents is not null))
         {
             return PptxSceneGroupTransform.Identity;
         }
@@ -25,17 +26,16 @@ internal sealed partial class PptxSceneBuilder
         long height = OoxXml.ParseOptionalLong(extents, "cy", 0L);
         long childWidth = childExtents is null ? 0L : OoxXml.ParseOptionalLong(childExtents, "cx", -1L);
         long childHeight = childExtents is null ? 0L : OoxXml.ParseOptionalLong(childExtents, "cy", -1L);
-        // A zero or omitted child size leaves the group unscaled.
-        bool unscaledChildSize = childWidth == 0L && childHeight == 0L;
+        // A zero or omitted child extent leaves that axis unscaled.
         return new PptxSceneGroupTransform(
             OoxXml.ParseOptionalLong(offset, "x", 0L, allowPhysicalCoordinate: true),
             OoxXml.ParseOptionalLong(offset, "y", 0L, allowPhysicalCoordinate: true),
             width,
             height,
-            OoxXml.ParseOptionalLong(childOffset, "x", 0L, allowPhysicalCoordinate: true),
-            OoxXml.ParseOptionalLong(childOffset, "y", 0L, allowPhysicalCoordinate: true),
-            unscaledChildSize ? 1d : width / (double)Math.Max(1L, childWidth),
-            unscaledChildSize ? 1d : height / (double)Math.Max(1L, childHeight),
+            childOffset is null ? 0L : OoxXml.ParseOptionalLong(childOffset, "x", 0L, allowPhysicalCoordinate: true),
+            childOffset is null ? 0L : OoxXml.ParseOptionalLong(childOffset, "y", 0L, allowPhysicalCoordinate: true),
+            childWidth == 0L ? 1d : width / (double)Math.Max(1L, childWidth),
+            childHeight == 0L ? 1d : height / (double)Math.Max(1L, childHeight),
             ReadTransformRotationDegrees(transform),
             OoxXml.ReadBool(transform, "flipH"),
             OoxXml.ReadBool(transform, "flipV"));

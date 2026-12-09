@@ -152,6 +152,34 @@ internal static class PptxAffineGeometryTests
         TestAssert.Equal(existingQuarter.Annotations.Single(), quarter.Annotations.Single());
     }
 
+    public static void PptxGroupChildFrameDefaultsKeepPaintAndLink()
+    {
+        string leaf = AffineLinkRectangle(0, false, 150, 120, 80, 40);
+        PdfPage zeroWidth = RenderLinkPage(ScaleAffineLinkChildren(leaf, inputWidth: 0, inputHeight: 200,
+            offsetX: 100, offsetY: 100, outputWidth: 400, outputHeight: 200, childX: 100, childY: 100));
+        CheckFrame(zeroWidth, 150, 120, 80, 40);
+
+        PdfPage zeroWidthScaledHeight = RenderLinkPage(ScaleAffineLinkChildren(leaf, inputWidth: 0, inputHeight: 200,
+            offsetX: 100, offsetY: 100, outputWidth: 400, outputHeight: 400, childX: 100, childY: 100));
+        CheckFrame(zeroWidthScaledHeight, 150, 140, 80, 80);
+
+        PdfPage zeroHeightScaledWidth = RenderLinkPage(ScaleAffineLinkChildren(leaf, inputWidth: 200, inputHeight: 0,
+            offsetX: 100, offsetY: 100, outputWidth: 400, outputHeight: 200, childX: 100, childY: 100));
+        CheckFrame(zeroHeightScaledWidth, 200, 120, 160, 40);
+
+        PdfPage omittedChildFrame = RenderLinkPage(ScaleAffineLinkChildren(leaf,
+            offsetX: 100, offsetY: 100, outputWidth: 400, outputHeight: 200, hasChildFrame: false));
+        CheckFrame(omittedChildFrame, 250, 220, 80, 40);
+
+        static void CheckFrame(PdfPage page, int x, int top, int width, int height)
+        {
+            PdfPage flat = RenderLinkPage(AffineLinkRectangle(0, false, x, top, width, height));
+            TestAssert.Contains("1 0 0 rg", flat.Content);
+            TestAssert.Equal(flat.Content, page.Content);
+            AssertFrame(new PdfRectangle(x, 540 - top - height, width, height), page.Annotations.Single());
+        }
+    }
+
     public static void PptxDirectGroupShapePaintAndLinkFollowAngleBandBoundaries()
     {
         foreach (var (angle, swap) in new (double, bool)[]
@@ -314,12 +342,18 @@ internal static class PptxAffineGeometryTests
 
     private static string ScaleAffineLinkChildren(string children, int id = 3, int inputWidth = 240,
         int offsetX = 36, int offsetY = 54, int outputWidth = 480, int angle = 0,
-        int inputHeight = 300, int outputHeight = 300, int childX = 0, int childY = 0) => $$"""
-        <p:grpSp><p:nvGrpSpPr><p:cNvPr id="{{id}}" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm rot="{{angle * 60000}}">
-        <a:off x="{{offsetX * 12700}}" y="{{offsetY * 12700}}"/><a:ext cx="{{outputWidth * 12700}}" cy="{{outputHeight * 12700}}"/>
-        <a:chOff x="{{childX * 12700}}" y="{{childY * 12700}}"/><a:chExt cx="{{inputWidth * 12700}}" cy="{{inputHeight * 12700}}"/>
-        </a:xfrm></p:grpSpPr>{{children}}</p:grpSp>
-        """;
+        int inputHeight = 300, int outputHeight = 300, int childX = 0, int childY = 0, bool hasChildFrame = true)
+    {
+        string childFrame = hasChildFrame
+            ? $"""<a:chOff x="{childX * 12700}" y="{childY * 12700}"/><a:chExt cx="{inputWidth * 12700}" cy="{inputHeight * 12700}"/>"""
+            : "";
+        return $$"""
+            <p:grpSp><p:nvGrpSpPr><p:cNvPr id="{{id}}" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm rot="{{angle * 60000}}">
+            <a:off x="{{offsetX * 12700}}" y="{{offsetY * 12700}}"/><a:ext cx="{{outputWidth * 12700}}" cy="{{outputHeight * 12700}}"/>
+            {{childFrame}}
+            </a:xfrm></p:grpSpPr>{{children}}</p:grpSp>
+            """;
+    }
 
     private static PdfPage RenderGraphicFrameLinkPage(bool chart, int angle, int left)
     {
