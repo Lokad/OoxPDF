@@ -166,6 +166,8 @@ internal static partial class DocxParagraphShadingTests
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
         {
             var page = RenderExactParagraphBorderGroup(mode, "group", boxed: true).Single();
+            var stored = RenderExactParagraphBorderGroup(mode, "group", boxed: true, stored: true).Single();
+            TestAssert.Equal(page.Content, stored.Content);
             var rings = ReadBoxBorderContours(page, 2);
             TestAssert.Equal(4, rings.Length);
             var (innerOuter, outer) = (rings[3][0], rings[3][1]);
@@ -212,7 +214,7 @@ internal static partial class DocxParagraphShadingTests
     }
 
     private static PdfPage[] RenderExactParagraphBorderGroup(OoxPdfDocxMarkupMode mode, string variant, int height = 792, bool auto = false,
-        string kind = "double", int authoredSize = 12, bool boxed = false)
+        string kind = "double", int authoredSize = 12, bool boxed = false, bool stored = false)
     {
         var document = DocxInlineCompositionTests.ReadMutation("ParagraphShading/flow", mode, false, false, (xml, w, _) =>
         {
@@ -239,6 +241,17 @@ internal static partial class DocxParagraphShadingTests
                         new XAttribute(w + "line", 240), new XAttribute(w + "lineRule", auto ? "auto" : "exact"))),
                     new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", 18))),
                         new XElement(w + "t", label))));
+            }
+            if (stored)
+            {
+                var members = body.Elements(w + "p").Skip(1).Take(3).ToArray();
+                var storedContent = new XElement(w + "sdtContent");
+                members[0].AddBeforeSelf(new XElement(w + "sdt", new XElement(w + "sdtPr"), storedContent));
+                foreach (var member in members)
+                {
+                    member.Remove();
+                    storedContent.Add(member);
+                }
             }
         });
         var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode,
@@ -524,6 +537,9 @@ internal static partial class DocxParagraphShadingTests
             var omitted = Render(mode, null);
             var plain = Render(mode, "nil");
             var bordered = Render(mode, "single");
+            var stored = Render(mode, "single", stored: true);
+            TestAssert.True(bordered.Select(page => page.Content).SequenceEqual(stored.Select(page => page.Content)),
+                "Storing the header paragraph preserves the fitted bottom rule on both pages.");
             TestAssert.Equal(2, plain.Length);
             TestAssert.Equal(plain.Length, bordered.Length);
             for (int pageIndex = 0; pageIndex < plain.Length; pageIndex++)
@@ -551,17 +567,20 @@ internal static partial class DocxParagraphShadingTests
         static IEnumerable<(string Text, double X, double Y)> TextPositions(PdfPage page) =>
             DocxCommentsTests.ReadEmbeddedGlyphTextShows(page, usePageCoordinates: true).Select(show => (show.Text, show.X, show.Y));
 
-        static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string? kind, int margin = 72)
+        static PdfPage[] Render(OoxPdfDocxMarkupMode mode, string? kind, int margin = 72, bool stored = false)
         {
             var document = DocxInlineCompositionTests.ReadMutation("ParagraphShading/containers", mode, false, false, (xml, w, _) =>
             {
                 XElement? border = kind is null ? null : new XElement(w + "pBdr", new XElement(w + "bottom",
                     new XAttribute(w + "val", kind), new XAttribute(w + "sz", 4), new XAttribute(w + "space", 4),
                     new XAttribute(w + "color", "CCCCCC")));
-                xml.Root!.ReplaceNodes(new XElement(w + "p", new XElement(w + "pPr", border,
+                var paragraph = new XElement(w + "p", new XElement(w + "pPr", border,
                     new XElement(w + "jc", new XAttribute(w + "val", "right"))),
                     new XElement(w + "r", new XElement(w + "rPr", new XElement(w + "sz", new XAttribute(w + "val", 16))),
-                        new XElement(w + "t", "Running header"))));
+                        new XElement(w + "t", "Running header")));
+                xml.Root!.ReplaceNodes(stored
+                    ? new XElement(w + "customXml", new XAttribute(w + "element", "header"), paragraph)
+                    : paragraph);
             }, partOverride: "word/header1.xml", packageChange: zip =>
             {
                 XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";

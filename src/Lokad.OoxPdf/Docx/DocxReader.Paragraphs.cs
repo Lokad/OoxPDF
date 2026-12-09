@@ -482,6 +482,13 @@ internal sealed partial class DocxReader
                 resolvedParagraph.SnapToGrid);
         }
 
+        XName? borderOwner = !isContinuationFragment && !continuesAfterBreak && resolvedParagraph.BorderDeclarations == 1
+            ? DocxSourceXml.FindStoredSourceOwner(paragraph, cancellationToken, inlineContent: false)?.Name
+            : null;
+        bool bodyBorder = borderOwner == WordprocessingNamespace + "body";
+        bool headerBorder = borderOwner == WordprocessingNamespace + "hdr" &&
+            HasOnlyParagraphText(paragraph, cancellationToken, allowTabs: false);
+
         var result = new DocxParagraph(
             runs,
             images,
@@ -500,20 +507,12 @@ internal sealed partial class DocxReader
             SpacingMode = spacingMode,
             Shading = resolvedParagraph.Shading,
             HasParagraphBorders = resolvedParagraph.BorderDeclarations != 0,
-            TextBoxTopBorder = !isContinuationFragment && !continuesAfterBreak && resolvedParagraph.BorderDeclarations == 1 &&
-                DocxSourceXml.FindStoredSourceOwner(paragraph, cancellationToken, inlineContent: false)?.Name ==
-                    WordprocessingNamespace + "txbxContent"
+            TextBoxTopBorder = borderOwner == WordprocessingNamespace + "txbxContent"
                 ? ReadIsolatedParagraphEdge(paragraphProperties, "top", styles.RunThemeColors) : null,
-            BottomBorder = !isContinuationFragment && !continuesAfterBreak && resolvedParagraph.BorderDeclarations == 1 &&
-                (paragraph.Parent?.Name == WordprocessingNamespace + "body" ||
-                 paragraph.Parent?.Name == WordprocessingNamespace + "hdr" && HasOnlyParagraphText(paragraph, cancellationToken, allowTabs: false))
+            BottomBorder = bodyBorder || headerBorder
                 ? ReadIsolatedParagraphEdge(paragraphProperties, "bottom", styles.RunThemeColors) : null,
-            UniformHorizontalBorders = !isContinuationFragment && !continuesAfterBreak &&
-                resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
-                ? ReadUniformHorizontalParagraphBorders(paragraphProperties, styles.RunThemeColors) : null,
-            IsolatedBoxBorder = !isContinuationFragment && !continuesAfterBreak &&
-                resolvedParagraph.BorderDeclarations == 1 && paragraph.Parent?.Name == WordprocessingNamespace + "body"
-                ? ReadDoubleParagraphBox(paragraphProperties, styles.RunThemeColors) : null,
+            UniformHorizontalBorders = bodyBorder ? ReadUniformHorizontalParagraphBorders(paragraphProperties, styles.RunThemeColors) : null,
+            IsolatedBoxBorder = bodyBorder ? ReadDoubleParagraphBox(paragraphProperties, styles.RunThemeColors) : null,
             Indent = indent,
             DirectIndent = directIndent,
             TabStops = resolvedParagraph.TabStops,
