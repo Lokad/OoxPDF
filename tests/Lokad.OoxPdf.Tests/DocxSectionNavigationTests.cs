@@ -669,6 +669,38 @@ internal static class DocxSectionNavigationTests
         }
     }
 
+    public static void DocxNextPageSectionReusesTheSheetOpenedByAnAdjacentBreak()
+    {
+        const string outgoingBody = "OUTGOING BODY";
+        foreach (var mode in Modes)
+        foreach (bool separateBlankParagraph in new[] { false, true })
+        WithMutation("two-default", (_, xml) =>
+        {
+            XElement body = xml.Root!.Element(W + "body")!;
+            XElement closing = body.Elements(W + "p").First();
+            XElement properties = closing.Element(W + "pPr")!;
+            XElement outgoing = properties.Element(W + "sectPr")!;
+            properties.ReplaceNodes(outgoing);
+            closing.Elements(W + "r").Remove();
+            closing.AddBeforeSelf(Paragraph(outgoingBody),
+                new XElement(W + "p", new XElement(W + "r", new XElement(W + "br", new XAttribute(W + "type", "page")))));
+            if (separateBlankParagraph) closing.AddBeforeSelf(new XElement(W + "p"));
+        }, path =>
+        {
+            PdfPage[] pages = Render(path, mode);
+            TestAssert.Equal(separateBlankParagraph ? 3 : 2, pages.Length);
+            TestAssert.Contains(outgoingBody, Text(pages[0]));
+            TestAssert.Contains("FIRST SECTION DEFAULT", Text(pages[0]));
+            TestAssert.Contains("SECTION TWO", Text(pages[^1]));
+            TestAssert.Contains("SECOND SECTION DEFAULT", Text(pages[^1]));
+            if (separateBlankParagraph)
+            {
+                TestAssert.Contains("FIRST SECTION DEFAULT", Text(pages[1]));
+                TestAssert.DoesNotContain("SECTION TWO", Text(pages[1]));
+            }
+        });
+    }
+
     public static void DocxNextPageSectionDoesNotSpillAnEmptyClosingCarrier()
     {
         const string tableText = "OUTGOING TABLE";

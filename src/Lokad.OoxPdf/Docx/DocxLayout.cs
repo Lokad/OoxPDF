@@ -2291,6 +2291,15 @@ internal sealed partial class DocxLayoutEngine
             return carrier;
         }
 
+        DocxTextLineLayout? FindBareSectionCarrierOnManualPage(DocxSectionBreakElement sectionBreak, int boundaryIndex) =>
+            sectionBreak.HasBareParagraphMark && boundaryIndex >= 2 &&
+            document.BodyElements[boundaryIndex - 2] is DocxPageBreakElement { SourceKind: DocxBreakSourceKind.RunBreak } &&
+            currentItems is [DocxTextLineLayout
+            {
+                Text: "" or " ", SourceBlockIndex: int sourceBlock,
+                SourceParagraph: { BookmarkAnchors.Count: 0, CommentRanges.Count: 0, Shading: null }
+            } carrier] && sourceBlock == boundaryIndex - 1 ? carrier : null;
+
         double? FindBareSectionCarrierHeight(DocxSectionBreakElement sectionBreak, int boundaryIndex) =>
             sectionBreak.HasBareParagraphMark && FindInklessSectionCarrier(boundaryIndex) is
                 { Text: "" or " ", EmitsTerminalParagraphMark: false, LineHeight: double height } ? height : null;
@@ -3093,11 +3102,7 @@ internal sealed partial class DocxLayoutEngine
                                 // An explicit break has already opened this page. A bare
                                 // section carrier alone does not give it to the old section.
                                 if (retainsOpenPageStories && !withoutStaticStories &&
-                                    sectionBreak.HasBareParagraphMark && elementIndex >= 2 &&
-                                    document.BodyElements[elementIndex - 2] is DocxPageBreakElement { SourceKind: DocxBreakSourceKind.RunBreak } &&
-                                    currentItems is [DocxTextLineLayout { Text: "" or " ", SourceBlockIndex: int sourceBlock,
-                                        SourceParagraph: { BookmarkAnchors.Count: 0, CommentRanges.Count: 0, Shading: null } }] &&
-                                    sourceBlock == elementIndex - 1)
+                                    FindBareSectionCarrierOnManualPage(sectionBreak, elementIndex) is not null)
                                 {
                                     currentItems.Clear();
                                 }
@@ -3125,6 +3130,24 @@ internal sealed partial class DocxLayoutEngine
                      HasCurrentSectionFootnoteMarkers(elementIndex));
                 if (confirmContinuousForWarning && !startsNewPage)
                     admittedContinuousSectionBreaks++;
+                if (following is not null && boundaryType is null or DocxSectionBreakType.NextPage &&
+                    sectionBreak.Revisions.Count == 0 && inFlightNotes.Count == 0 && currentPageFootnoteReserveHeight == 0d &&
+                    ResolveBodyWrapBands() is null &&
+                    FindBareSectionCarrierOnManualPage(sectionBreak, elementIndex) is
+                    {
+                        EmitsTerminalParagraphMark: false,
+                        SourceParagraph:
+                        {
+                            Revisions.Count: 0, RevisionRanges.Count: 0, PropertyRevision: null, Hyperlinks.Count: 0,
+                            InlineReferences.Count: 0, FieldReferences.Count: 0, DrawingOwners.Count: 0
+                        }
+                    } &&
+                    document.BodyElements[elementIndex - 2] is DocxPageBreakElement { BreakCount: 1, BreakParagraph: not null })
+                {
+                    // The explicit break has opened the incoming sheet. Its
+                    // bare section mark does not need a page of its own.
+                    currentItems.Clear();
+                }
                 bool finishedOutgoingPage = startsNewPage && HasPageContent();
                 // A fallback turn alone cannot prove that the incoming first
                 // source starts a sheet. Keep the outgoing folio when a source
