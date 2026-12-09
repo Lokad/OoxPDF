@@ -144,6 +144,52 @@ internal static partial class DocxInlineCompositionTests
             });
     }
 
+    public static void DocxNestedAutomaticTableNegativeIndentUsesContainingCellOrigin()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var renderer = MathContentControlRenderer(mode);
+            var unindented = Render(null);
+            var hanging = Render(-216);
+            AssertMathContentControlPages(unindented, hanging);
+            TestAssert.True(Render(0)[0].Content != unindented[0].Content,
+                "An authored zero retains its existing first-text origin.");
+            TestAssert.True(Render(-216, fixedLayout: true)[0].Content != Render(null, fixedLayout: true)[0].Content,
+                "Fixed nested layout retains its authored indentation.");
+
+            var source = Read(mode, -216, fixedLayout: false);
+            var page = new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(source, new DocxTests.FamilyWidthTextMeasurer(), default).Pages.Single();
+            var parent = page.Items.OfType<DocxTableRowLayout>().First().Cells.Single();
+            var firstChildLine = parent.NestedRows.Single().Cells.Single().TextLines.Single();
+            TestAssert.True(firstChildLine.X > parent.X && firstChildLine.X < parent.X + parent.Width,
+                "The first nested label remains inside its parent's visible cell bounds.");
+
+            Lokad.OoxPdf.Pdf.PdfPage[] Render(int? indent, bool fixedLayout = false) =>
+                renderer.RenderPagesAsync(Read(mode, indent, fixedLayout), null, default).ToBlockingEnumerable().ToArray();
+        }
+
+        static DocxDocument Read(OoxPdfDocxMarkupMode mode, int? indent, bool fixedLayout) =>
+            ReadMutation("TableGridOrigins/table-signed-indent-auto", mode, false, false, (xml, w, _) =>
+            {
+                XElement outer = xml.Descendants(w + "tbl").Single();
+                var nested = new XElement(outer);
+                var properties = nested.Element(w + "tblPr")!;
+                properties.Element(w + "tblInd")!.Remove();
+                if (indent is { } value)
+                    properties.Add(new XElement(w + "tblInd", new XAttribute(w + "type", "dxa"), new XAttribute(w + "w", value)));
+                if (fixedLayout)
+                    properties.Add(new XElement(w + "tblLayout", new XAttribute(w + "type", "fixed")));
+                nested.Descendants(w + "gridCol").Single().SetAttributeValue(w + "w", 1700);
+                nested.Elements(w + "tr").Last().Remove();
+                var nestedCell = nested.Element(w + "tr")!.Element(w + "tc")!;
+                nestedCell.Descendants(w + "tcW").Single().SetAttributeValue(w + "w", 1700);
+                nestedCell.Element(w + "p")!.ReplaceWith(new XElement(w + "p",
+                    new XElement(w + "r", new XElement(w + "t", "Nested label"))));
+                outer.Element(w + "tr")!.Element(w + "tc")!.Add(nested, new XElement(w + "p"));
+            });
+    }
+
     public static void DocxAbsentPreferredWidthUnitsUseTwips()
     {
         const string fixture = "TableGridOrigins/table-signed-indent-auto";

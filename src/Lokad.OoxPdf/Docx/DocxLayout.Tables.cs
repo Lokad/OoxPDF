@@ -2334,8 +2334,8 @@ internal sealed partial class DocxLayoutEngine
         return height + (reserveClosing && rowIndex < frame.Context.RowCount - 1 ? border.ContinuationGap : 0d);
     }
 
-    private static double ResolveLeadingTableGridX(DocxTable table, double tableX, double indentPoints,
-        double scale, bool anchorAuthoredCellText)
+    private static double ResolveLeadingTableGridX(DocxTable table, double tableX, double scale,
+        bool hasAuthoredIndent, bool anchorAuthoredCellText)
     {
         if (table.Rows.FirstOrDefault()?.Cells.FirstOrDefault() is not { } firstCell) return tableX;
         if (table.UseLegacyTableGrid)
@@ -2347,8 +2347,7 @@ internal sealed partial class DocxLayoutEngine
 
         if (firstCell.GridAnchorMargins?.LeftPoints is { } gridAnchor) return tableX - gridAnchor * scale;
         // An authored zero indent still places text at the leading anchor.
-        if (indentPoints != 0d || table.IndentPoints is not null ||
-            anchorAuthoredCellText && firstCell.Margins.LeftPoints is not null)
+        if (hasAuthoredIndent || anchorAuthoredCellText && firstCell.Margins.LeftPoints is not null)
             return tableX - ResolveTableCellHorizontalEdgeInset(firstCell, "left", firstCell.Margins.LeftPoints, scale);
         return tableX;
     }
@@ -2366,7 +2365,15 @@ internal sealed partial class DocxLayoutEngine
         // auto widths key off the already-scaled available width and need no change.
         // fixedScale reuses the layout spacing scale: identical in every mode (WC: s, else 1).
         bool alignToLeading = table.Alignment is not (DocxTextAlignment.Center or DocxTextAlignment.Right);
-        double indentPoints = alignToLeading ? (table.IndentPoints ?? 0d) * fixedScale : 0d;
+        double? leadingIndent = alignToLeading ? table.IndentPoints : null;
+        // An ordinary nested autofit table starts within its containing cell.
+        // A negative indent on this path must not pull the first glyph through the cell clip.
+        if (isNestedInCell && leadingIndent is < 0d && table is
+            { LayoutValue: null or "autofit", HasFloatingPosition: false, VisualRightToLeft: false,
+                EffectivePreferredWidth: (DocxTableWidthKind.Auto, not > 0d) })
+            leadingIndent = null;
+
+        double indentPoints = (leadingIndent ?? 0d) * fixedScale;
         double tableX = x + indentPoints;
         // Grid origin by regime (Office A/B w62-w72/m1-m14 probes; reader notes on
         // UseLegacyTableGrid/PinTextToMargin): compat aligns the outer border edge at
@@ -2377,7 +2384,7 @@ internal sealed partial class DocxLayoutEngine
         // A shared grid shift keeps rows, images and annotations in one frame.
         // Bare tables with unset margins retain their existing fallback.
         double gridX = alignToLeading
-            ? ResolveLeadingTableGridX(table, tableX, indentPoints, fixedScale, anchorAuthoredCellText)
+            ? ResolveLeadingTableGridX(table, tableX, fixedScale, leadingIndent is not null, anchorAuthoredCellText)
             : tableX;
         // A hanging table moves into the margin without enlarging the container
         // basis for percentage widths. Positive indentation still consumes it.
@@ -2691,7 +2698,8 @@ internal sealed partial class DocxLayoutEngine
                 Math.Abs(nested.ColumnWidthsPoints.Sum() - width) > .001d || !HasConsistentFixedTracks(nested))
                 return null;
 
-            double origin = ResolveLeadingTableGridX(nested, 0d, 0d, fixedScale, anchorAuthoredCellText: false);
+            double origin = ResolveLeadingTableGridX(nested, 0d, fixedScale,
+                hasAuthoredIndent: nested.IndentPoints is not null, anchorAuthoredCellText: false);
             return width * fixedScale + Math.Max(0d, origin);
         }
 
