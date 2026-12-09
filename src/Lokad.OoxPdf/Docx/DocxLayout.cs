@@ -4302,12 +4302,16 @@ internal sealed partial class DocxLayoutEngine
                         (elementIndex == 0 || document.BodyElements[elementIndex - 1] is not DocxParagraphElement { Paragraph.HasParagraphBorders: true }) &&
                         (elementIndex + 1 == document.BodyElements.Count ||
                          document.BodyElements[elementIndex + 1] is not DocxParagraphElement { Paragraph.HasParagraphBorders: true });
-                    bool ownWrapLine = lineIndex == 0 && lines.Length == 1 && canResumeText &&
+                    var ownWraps = lineIndex == 0 ? paragraphWraps?.GetValueOrDefault(elementIndex) : null;
+                    // A top-and-bottom picture clears the first line of its
+                    // owner. The measured band then governs all later lines.
+                    bool ownWrapLine = canResumeText && ownWraps is not null &&
                         paragraph is { ListLabel: null, InlineReferences.Count: 0, FieldReferences.Count: 0 } &&
-                        paragraphWraps?.ContainsKey(elementIndex) == true;
+                        (lines.Length == 1 ||
+                            ownWraps is [{ Drawing: { Image: not null, WrapKind: DocxFloatingWrapKind.TopAndBottom } }]);
                     bool canRehomeRectangle = sideBands is null && keepRules.KeepLines != true && elementIndex > keepChainEndIndex &&
                         spacingProfile.AppliedBeforeSpacing == 0d && admissionAfter == 0d;
-                    if (ownWrapLine && sideBands is null && paragraphWraps?.GetValueOrDefault(elementIndex) is
+                    if (ownWrapLine && sideBands is null && ownWraps is
                             [{ Drawing: { IsBodyOwnerWrapRectangle: true, IsBelowOwnerSquareWrapRectangle: false,
                                 FollowsOpeningBodySquareWrapRectangle: false,
                                 WrapKind: DocxFloatingWrapKind.Square or DocxFloatingWrapKind.Tight } } sideRectangle] &&

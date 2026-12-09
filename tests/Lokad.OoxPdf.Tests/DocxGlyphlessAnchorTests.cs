@@ -1228,6 +1228,19 @@ internal static class DocxGlyphlessAnchorTests
                     "The wrapped owner and its follower retain the full before-space advance.");
         }
 
+        spacing.SetAttributeValue(w + "before", 0);
+        const string continuationLabel = "OWN WRAP CONTINUATION";
+        owner.Add(new XElement(w + "r", new XElement(w + "br"), new XElement(w + "t", continuationLabel)));
+        foreach (var (mode, geometry) in Views())
+        {
+            var actual = Render(Write("wrapTopAndBottom", "paragraph", 2.25d), resolver, mode, geometry);
+            var expected = Render(Write("wrapTopAndBottom", "page", 98.25d), resolver, mode, geometry);
+            TestAssert.Equal(expected.Single().Content, actual.Single().Content);
+            TestAssert.True(FindLabel(actual, "OWN WRAP LABEL").Y < PaintedFrame(actual.Single())[3] &&
+                FindLabel(actual, continuationLabel).Y < FindLabel(actual, "OWN WRAP LABEL").Y,
+                "The picture clears both lines of the same owner without changing its measured origin.");
+        }
+
         string Write(string wrapMode, string reference, double offset)
         {
             wrap.Name = wp + wrapMode;
