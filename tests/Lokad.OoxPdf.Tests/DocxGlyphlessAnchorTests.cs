@@ -1641,7 +1641,8 @@ internal static class DocxGlyphlessAnchorTests
         const string keepOff = """<w:keepNext w:val="0"/>""";
         string ordinary = Document(inline);
         const string blank = "<w:p/>";
-        string joined = Document(inline, frame, $"<w:p><w:pPr>{frame}</w:pPr></w:p>");
+        string joinedNeighbor = $"<w:p><w:pPr>{frame}</w:pPr></w:p>";
+        string joined = Document(inline, frame, joinedNeighbor);
         string unframedJoined = Document(inline, following: blank);
         string mixed = Document(inline, frame, extraRunContent: "<w:t>Picture caption</w:t>");
         string unframedMixed = Document(inline, extraRunContent: "<w:t>Picture caption</w:t>");
@@ -1652,6 +1653,7 @@ internal static class DocxGlyphlessAnchorTests
             PdfPage expected = Render(control, resolver, mode, geometry).Single();
             PdfPage inlinePage = Render(ordinary, resolver, mode, geometry).Single();
             TestAssert.Equal(expected.Content, actual.Content);
+            TestAssert.Equal(actual.Content, Render(Document(inline, frame, storeOwner: true), resolver, mode, geometry).Single().Content);
             TestAssert.Equal(actual.Content, Render(Document(inline, keepOff + frame), resolver, mode, geometry).Single().Content);
             foreach (string unsupportedKeep in new[] { "<w:keepNext/>", """<w:keepNext w:val="invalid"/>""", keepOff + keepOff })
             {
@@ -1667,16 +1669,25 @@ internal static class DocxGlyphlessAnchorTests
                 "Moving the picture preserves visible text in the following paragraph.");
             TestAssert.Equal(Render(unframedJoined, resolver, mode, geometry).Single().Content,
                 Render(joined, resolver, mode, geometry).Single().Content);
+            TestAssert.Equal(Render(unframedJoined, resolver, mode, geometry).Single().Content,
+                Render(Document(inline, frame, joinedNeighbor, storeOwner: true), resolver, mode, geometry).Single().Content);
+            TestAssert.Equal(Render(unframedJoined, resolver, mode, geometry).Single().Content,
+                Render(Document(inline, frame, $"<w:customXml w:element=\"sharedFrame\">{joinedNeighbor}</w:customXml>"),
+                    resolver, mode, geometry).Single().Content);
             TestAssert.Equal(Render(unframedMixed, resolver, mode, geometry).Single().Content,
                 Render(mixed, resolver, mode, geometry).Single().Content);
         }
 
-        static string Document(string drawing, string frame = "", string following = "", string extraRunContent = "") =>
-            TestFixtures.WriteDocxInlinePng($"""
-                <w:p><w:pPr>{frame}</w:pPr><w:r><w:drawing>{drawing}</w:drawing>{extraRunContent}</w:r></w:p>
+        static string Document(string drawing, string frame = "", string following = "", string extraRunContent = "", bool storeOwner = false)
+        {
+            string owner = $"<w:p><w:pPr>{frame}</w:pPr><w:r><w:drawing>{drawing}</w:drawing>{extraRunContent}</w:r></w:p>";
+            if (storeOwner) owner = $"<w:sdt><w:sdtContent>{owner}</w:sdtContent></w:sdt>";
+            return TestFixtures.WriteDocxInlinePng($"""
+                {owner}
                 {following}
                 <w:p><w:r><w:t>Following body label</w:t></w:r></w:p>
                 """, TestFixtures.CreateRgbPng(1, 1, [255, 0, 0]));
+        }
     }
 
     public static void DocxLegacyPictureMovesWithItsCaptionAndWrapsFollower()

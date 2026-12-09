@@ -72,7 +72,9 @@ internal static class DocxFieldInstructionTests
     public static void DocxClosedInstructionOnlyIfDoesNotPaintOperandCaches()
     {
         foreach (var mode in Modes)
-        foreach (bool packed in new[] { false, true })
+        foreach (var (packed, wrapper) in new (bool, string?)[] {
+            (false, null), (true, null), (false, "sdt"), (false, "customXml")
+        })
         {
             var nested = Field([" IF "], null, separate: false, end: false).ToList();
             var property = Field([" DOCPROPERTY Label "], "INSTRUCTION OPERAND").ToArray();
@@ -88,6 +90,14 @@ internal static class DocxFieldInstructionTests
             spans.AddRange(Field([" PAGE "], "987"));
             spans.AddRange(Field([" IF a = b "], " CACHED IF RESULT"));
             spans.Add(Run(" AFTER"));
+            if (wrapper is not null)
+            {
+                var operand = property[3];
+                int operandIndex = spans.IndexOf(operand);
+                spans[operandIndex] = wrapper == "sdt"
+                    ? new XElement(W + "sdt", new XElement(W + "sdtContent", operand))
+                    : new XElement(W + "customXml", new XAttribute(W + "element", "operand"), operand);
+            }
             XElement[] source = packed
                 ? [new XElement(W + "r", spans.SelectMany(run => run.Elements()))]
                 : spans.ToArray();

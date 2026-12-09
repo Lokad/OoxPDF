@@ -964,7 +964,7 @@ internal sealed partial class DocxReader
         bool HasFollowingPlainParagraph()
         {
             var following = fixedBody
-                ? DocxSourceXml.EnumerateFollowingStoredContent(owner!, container!, token, inlineContent: false).FirstOrDefault()
+                ? DocxSourceXml.EnumerateAdjacentStoredContent(owner!, container!, token, inlineContent: false).FirstOrDefault()
                 : owner!.ElementsAfterSelf().FirstOrDefault();
             return following?.Name == w + "p" && !BlocksPlainRectangleForBidi(following);
         }

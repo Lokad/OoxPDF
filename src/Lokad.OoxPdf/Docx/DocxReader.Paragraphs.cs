@@ -451,8 +451,7 @@ internal sealed partial class DocxReader
                 leadingTableClearance.SourceLength = ReadLeadingClearAllBreakLength(paragraph, paragraphProperties, cancellationToken);
             else if (!isContinuationFragment && !continuesAfterBreak && first.Text.StartsWith('\t') &&
                 resolvedParagraph.TabStops.Count == 0 &&
-                paragraph.Parent?.Name == WordprocessingNamespace + "body" &&
-                ReadAdjacentTextRelativeTablePosition(paragraph) is { } position &&
+                ReadAdjacentTextRelativeTablePosition(paragraph, cancellationToken) is { } position &&
                 ReadToken(position, "horzAnchor") is (null or "text" or "margin") &&
                 ReadTablePositionOffset(position, "tblpX") is 0 or 1 &&
                 ReadToken(position, "tblpXSpec") is (null or "left"))

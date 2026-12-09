@@ -281,7 +281,7 @@ internal sealed partial class DocxReader
                 {
                     XElement? framedInline = null;
                     DocxFloatingDrawing? framedPicture = canPlaceFramedPicture && flowFields.Count == 0
-                        ? ReadLegacyPictureFrame(element, paragraph, out framedInline) : null;
+                        ? ReadLegacyPictureFrame(element, paragraph, cancellationToken, out framedInline) : null;
                     if (framedPicture is not null)
                     {
                         // Only the picture leaves inline flow. An anchor-only paragraph
@@ -405,9 +405,9 @@ internal sealed partial class DocxReader
                     HasBareParagraphMark = !paragraphProperties.Elements().Skip(1).Any(),
                     HasPropertyOnlyParagraphCarrier = paragraphProperties.Element(WordprocessingNamespace + "pBdr") is null
                 };
-            if (section.Revisions.Count == 0 && carrier?.Parent?.Name == WordprocessingNamespace + "body" &&
+            if (section.Revisions.Count == 0 && carrier is not null &&
                 paragraphProperties.Elements().FirstOrDefault() == sectionProperties && !sectionProperties.ElementsAfterSelf().Any() &&
-                ReadAdjacentTextRelativeTablePosition(carrier) is not null &&
+                ReadAdjacentTextRelativeTablePosition(carrier, cancellationToken) is not null &&
                 ReadLeadingClearAllBreakLength(carrier, paragraphProperties, cancellationToken, allowTrailingText: false) == 1)
                 section = section with { HasClearOnlyParagraphCarrier = true };
             elements.Add(section);
@@ -447,10 +447,13 @@ internal sealed partial class DocxReader
         }
     }
 
-    private static XElement? ReadAdjacentTextRelativeTablePosition(XElement carrier)
+    private static XElement? ReadAdjacentTextRelativeTablePosition(XElement carrier, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace;
-        XElement? preceding = AdjacentSourceElement(carrier, previous: true);
+        if (DocxSourceXml.FindStoredSourceOwner(carrier, token, inlineContent: false) is not { } body ||
+            body.Name != w + "body") return null;
+        XElement? preceding = DocxSourceXml.EnumerateAdjacentStoredContent(carrier, body, token, inlineContent: false, previous: true)
+            .FirstOrDefault();
         if (preceding?.Name != w + "tbl") return null;
         XElement? properties = preceding.Element(w + "tblPr");
         XElement? position = properties?.Element(w + "tblpPr");
@@ -465,10 +468,12 @@ internal sealed partial class DocxReader
             HasEffectiveTablePositionForFlowWarning(properties) ? position : null;
     }
 
-    private static DocxFloatingDrawing? ReadLegacyPictureFrame(XElement source, DocxParagraph paragraph, out XElement? inline)
+    private static DocxFloatingDrawing? ReadLegacyPictureFrame(XElement source, DocxParagraph paragraph, CancellationToken token,
+        out XElement? inline)
     {
         inline = null;
-        if (source.Parent?.Name != WordprocessingNamespace + "body" ||
+        if (DocxSourceXml.FindStoredSourceOwner(source, token, inlineContent: false) is not { } body ||
+            body.Name != WordprocessingNamespace + "body" ||
             source.Element(WordprocessingNamespace + "pPr")?.Element(WordprocessingNamespace + "framePr") is not { } frame ||
             source.Elements().Take(3).ToArray() is not [var properties, var run] || properties != frame.Parent ||
             run.Name != WordprocessingNamespace + "r" ||
@@ -506,7 +511,8 @@ internal sealed partial class DocxReader
             ReadToken(frame, "wrap") != "notBeside" ||
             (frame.Attribute(WordprocessingNamespace + "hSpace") is not null && ReadFrameTwips(frame, "hSpace") is not >= 0) ||
             (frame.Attribute(WordprocessingNamespace + "vSpace") is not null && ReadFrameTwips(frame, "vSpace") != 0) ||
-                SharesFrame(AdjacentSourceElement(source, previous: true)) || SharesFrame(AdjacentSourceElement(source, previous: false)))
+            SharesFrame(DocxSourceXml.EnumerateAdjacentStoredContent(source, body, token, inlineContent: false, previous: true).FirstOrDefault()) ||
+            SharesFrame(DocxSourceXml.EnumerateAdjacentStoredContent(source, body, token, inlineContent: false).FirstOrDefault()))
             return null;
 
         XElement? payload = pictureInline.Element(DrawingNamespace + "graphic")?.Element(DrawingNamespace + "graphicData");

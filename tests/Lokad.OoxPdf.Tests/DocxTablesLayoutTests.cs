@@ -2872,6 +2872,13 @@ internal static class DocxTablesLayoutTests
                 TestAssert.Equal(clearCount, tabClear.BreakLines.Length);
                 TestAssert.Equal((tabClear.BreakLines.Length, tabClear.FollowingPage, tabClear.Following),
                     (declared.BreakLines.Length, declared.FollowingPage, declared.Following));
+                foreach (bool storeTable in new[] { false, true })
+                {
+                    var stored = Layout(mode, positioned: true, count: clearCount, leadingTab: true,
+                        storeTable: storeTable, storeCarrier: !storeTable);
+                    TestAssert.Equal((tabClear.BreakLines.Length, tabClear.FollowingPage, tabClear.Following),
+                        (stored.BreakLines.Length, stored.FollowingPage, stored.Following));
+                }
                 TestAssert.Equal(clearCount + 1, noFloat.BreakLines.Length);
                 TestAssert.Equal(16d, tabClear.Following - noFloat.Following);
                 TestAssert.Equal("", tabClear.BreakLines[^1].Text);
@@ -2937,7 +2944,8 @@ internal static class DocxTablesLayoutTests
             OoxPdfDocxMarkupMode mode, bool positioned, bool clear = true, bool spacer = false,
             int count = 1, string? text = null, bool trailingClear = false, bool leadingTab = false,
             bool packed = false, string? leadingText = null, int tableOffset = 1, int tableGap = 0,
-            int? pageHeight = null, Action<XElement>? changePosition = null, bool declareTabNamespace = false)
+            int? pageHeight = null, Action<XElement>? changePosition = null, bool declareTabNamespace = false,
+            bool storeTable = false, bool storeCarrier = false)
         {
             const int tableWidth = 4820;
             var table = WordNestedTablePaginationProbeTable([tableWidth],
@@ -2986,9 +2994,11 @@ internal static class DocxTablesLayoutTests
                 new XElement(w + "pgSz", new XAttribute(w + "w", 12240), new XAttribute(w + "h", height)),
                 new XElement(w + "pgMar", new XAttribute(w + "top", 1440), new XAttribute(w + "bottom", 1440),
                     new XAttribute(w + "left", 1440), new XAttribute(w + "right", 1440))) : null;
+            var storedTable = storeTable ? new XElement(w + "customXml", new XAttribute(w + "element", "table"), table) : table;
+            var storedCarrier = storeCarrier ? new XElement(w + "sdt", new XElement(w + "sdtContent", paragraph)) : paragraph;
             var layout = LayoutWordTablePaginationProbe(new XElement(w + "document", new XElement(w + "body",
-                table, spacer ? WordNestedTablePaginationProbeParagraph(null, 320) : null,
-                paragraph, WordNestedTablePaginationProbeParagraph("FOLLOWING", 320), section)), mode);
+                storedTable, spacer ? WordNestedTablePaginationProbeParagraph(null, 320) : null,
+                storedCarrier, WordNestedTablePaginationProbeParagraph("FOLLOWING", 320), section)), mode);
             var row = layout.Pages[0].Items.OfType<DocxTableRowLayout>().Single();
             TestAssert.Equal("TABLE CONTENT", row.Cells.Single().TextLines.Single().Text);
             var body = layout.Pages.SelectMany((page, index) =>
@@ -3016,6 +3026,12 @@ internal static class DocxTablesLayoutTests
             var noCarrierFollowing = BodyLines(withoutCarrier.Pages.Single()).Single(line => line.Text == "FOLLOWING");
             TestAssert.Equal(noCarrierFollowing.BaselineY, following.BaselineY);
             TestAssert.Equal(noCarrierFollowing.X, following.X);
+            foreach (bool storeTable in new[] { false, true })
+            {
+                var stored = Layout(mode, "continuous", storeTable: storeTable, storeCarrier: !storeTable);
+                var line = BodyLines(stored.Pages.Single()).Single();
+                TestAssert.Equal(("FOLLOWING", following.X, following.BaselineY), (line.Text, line.X, line.BaselineY));
+            }
             TestAssert.True(ordinaryFollowing.BaselineY < following.BaselineY, "The ordinary clear-only paragraph keeps its mark.");
             foreach (var fallback in new[] { Layout(mode, "nextPage"), Layout(mode, "continuous", incomingLeftMargin: 2400) })
             {
@@ -3030,7 +3046,7 @@ internal static class DocxTablesLayoutTests
         static IEnumerable<DocxTextLineLayout> BodyLines(DocxLayoutPage page) => page.Items.OfType<DocxTextLineLayout>();
 
         DocxLayout Layout(OoxPdfDocxMarkupMode mode, string? incomingType, bool includeClear = true,
-            int incomingLeftMargin = 1800, int positionY = 1)
+            int incomingLeftMargin = 1800, int positionY = 1, bool storeTable = false, bool storeCarrier = false)
         {
             const int tableWidth = 4000;
             var table = WordNestedTablePaginationProbeTable([tableWidth],
@@ -3043,7 +3059,9 @@ internal static class DocxTablesLayoutTests
             XElement? clear = includeClear ? new XElement(w + "p",
                 incomingType is null ? null : new XElement(w + "pPr", Section(null, 1800)),
                 new XElement(w + "r", new XElement(w + "br", new XAttribute(w + "clear", "all")))) : null;
-            var layout = LayoutWordTablePaginationProbe(new XElement(w + "document", new XElement(w + "body", table, clear,
+            var storedTable = storeTable ? new XElement(w + "customXml", new XAttribute(w + "element", "table"), table) : table;
+            var storedCarrier = storeCarrier ? new XElement(w + "sdt", new XElement(w + "sdtContent", clear)) : clear;
+            var layout = LayoutWordTablePaginationProbe(new XElement(w + "document", new XElement(w + "body", storedTable, storedCarrier,
                 WordNestedTablePaginationProbeParagraph("FOLLOWING", 320), Section(incomingType, incomingLeftMargin))), mode, zeroDefaultAfter: true);
             TestAssert.Equal("TABLE CONTENT", layout.Pages[0].Items.OfType<DocxTableRowLayout>().Single().Cells.Single()
                 .TextLines.Single().Text);

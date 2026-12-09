@@ -274,10 +274,12 @@ internal sealed partial class DocxReader
         XNamespace w = WordprocessingNamespace;
         if (code.Length < 3 || !code[..2].Equals("IF", StringComparison.OrdinalIgnoreCase) || !char.IsWhiteSpace(code[2]) ||
             begin.Parent is not { } first || end.Parent is not { } last ||
-            first.Name != w + "r" || last.Name != w + "r" || first.Parent?.Name != w + "p" || first.Parent != last.Parent) return false;
+            first.Name != w + "r" || last.Name != w + "r" ||
+            DocxSourceXml.FindStoredSourceOwner(first, token) is not { } paragraph || paragraph.Name != w + "p" ||
+            DocxSourceXml.FindStoredSourceOwner(last, token) != paragraph) return false;
 
         bool hasNestedField = false;
-        foreach (XElement run in first.ElementsAfterSelf().Prepend(first))
+        foreach (XElement run in DocxSourceXml.EnumerateAdjacentStoredContent(first, paragraph, token).Prepend(first))
         {
             if (run.Name != w + "r") return false;
             IEnumerable<XElement> children = run == first ? begin.ElementsAfterSelf() : run.Elements();

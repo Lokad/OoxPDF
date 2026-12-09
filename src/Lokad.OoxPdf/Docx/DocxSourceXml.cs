@@ -163,7 +163,7 @@ internal static class DocxSourceXml
         bool hasOwner = false, hasOtherContent = false;
         // A partial pair establishes local boundaries and explicit source
         // owners. Other content still has unresolved range ownership.
-        foreach (var child in EnumerateFollowingStoredContent(start, scope, token))
+        foreach (var child in EnumerateAdjacentStoredContent(start, scope, token))
         {
             if (ReferenceEquals(child, end))
                 return !hasOwner ? DocxInlineMoveOwnership.Unresolved :
@@ -177,19 +177,20 @@ internal static class DocxSourceXml
         return DocxInlineMoveOwnership.Unresolved;
     }
 
-    public static IEnumerable<XElement> EnumerateFollowingStoredContent(XElement start, XElement scope,
-        CancellationToken token, bool inlineContent = true)
+    public static IEnumerable<XElement> EnumerateAdjacentStoredContent(XElement start, XElement scope,
+        CancellationToken token, bool inlineContent = true, bool previous = false)
     {
         Stack<XElement>? stored = null;
-        // Walk in reader order so the end marker can terminate the range
-        // inside a metadata container, before later payload.
+        // Walk through stored payload in the requested direction without
+        // skipping authored elements that may delimit an adjacent range.
         for (XElement position = start; !ReferenceEquals(position, scope); position = position.Parent!)
         {
             token.ThrowIfCancellationRequested();
-            foreach (var sibling in position.ElementsAfterSelf())
+            for (XNode? node = previous ? position.PreviousNode : position.NextNode;
+                node is not null; node = previous ? node.PreviousNode : node.NextNode)
             {
                 token.ThrowIfCancellationRequested();
-                if (!IsStoredChild(position.Parent!, sibling)) continue;
+                if (node is not XElement sibling || !IsStoredChild(position.Parent!, sibling)) continue;
 
                 XElement child = sibling;
                 while (true)
@@ -198,7 +199,8 @@ internal static class DocxSourceXml
                     if (IsTransparentSourceContainer(child, inlineContent))
                     {
                         stored ??= new();
-                        foreach (var payload in StoredChildren(child).Reverse())
+                        var payloads = StoredChildren(child);
+                        foreach (var payload in previous ? payloads : payloads.Reverse())
                         {
                             token.ThrowIfCancellationRequested();
                             stored.Push(payload);

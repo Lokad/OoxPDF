@@ -535,7 +535,7 @@ internal sealed partial class DocxReader
 
         // The layout sequence omits some markers and unknown blocks.
         // Confirm that only transparent wrappers separate these sources.
-        return DocxSourceXml.EnumerateFollowingStoredContent(previous, body, token, inlineContent: false).FirstOrDefault() == next;
+        return DocxSourceXml.EnumerateAdjacentStoredContent(previous, body, token, inlineContent: false).FirstOrDefault() == next;
     }
 
     private static XElement? AdjacentSourceElement(XElement element, bool previous)
