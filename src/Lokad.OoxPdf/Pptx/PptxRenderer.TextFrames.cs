@@ -715,7 +715,10 @@ internal sealed partial class PptxRenderer
                     await advanceEstimator.PrepareAsync(bulletStyle.Typeface, runStyle.Bold, runStyle.Italic, bulletText).ConfigureAwait(false);
                     double bulletEndX = useNumberingLabelLayout ? numberingEndX : bulletX + advanceEstimator.Measure(bulletText, bulletStyle.FontSize, bulletStyle.Typeface, runStyle.Bold, runStyle.Italic, runStyle.CharacterSpacing, true);
                     TextRun bulletRun = new(bulletText, bulletX, cursorY, bulletWidth, frame.TextHeight, columnClipX, frame.TextClipY, columnClipWidth, frame.TextClipHeight, bulletStyle.FontSize, runStyle.CharacterSpacing, 0d, bulletStyle.Color, bulletStyle.Alpha, null, runStyle.Bold, runStyle.Italic, runStyle.Underline, runStyle.Strike, useNumberingLabelLayout ? false : runStyle.KerningEnabled, paragraphStyle.Alignment, bulletStyle.Typeface, frame.TextRotationDegrees, frame.RotationCenterX, frame.RotationCenterY, FlipHorizontal: false, FlipVertical: false, PreventCoalesce: false, Outline: null, StrictClip: strictClip);
-                    line.Add(modelRun, bulletRun, bulletEndX, BuildTextAtoms(bulletRun, advanceEstimator, PptxTextAtomKind.Word), BuildGlyphSpan(bulletRun, advanceEstimator, 0d));
+                    var bulletGlyphs = BuildGlyphSpan(bulletRun, advanceEstimator, 0d);
+                    if (usesImplicitTableCellClip && frame.TableTop is double tableTop && bulletRun.Alpha > 0d)
+                        bulletRun = IncludeTableMarkerTopInk(bulletRun, bulletGlyphs, Math.Min(document.SlideHeightPoints, tableTop), advanceEstimator);
+                    line.Add(modelRun, bulletRun, bulletEndX, BuildTextAtoms(bulletRun, advanceEstimator, PptxTextAtomKind.Word), bulletGlyphs);
                     if (useNumberingLabelLayout || useCharacterBulletFirstLine)
                     {
                         // Keep the continuation indent. The first body fragment

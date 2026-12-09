@@ -244,6 +244,7 @@ internal sealed partial class PptxRenderer
         IReadOnlyList<PptxTextParagraphModel> Paragraphs)
     {
         public TableVerticalSlots? VerticalSlots { get; init; }
+        public double? TableTop { get; init; }
         public double? TypographyRotationOverride { get; init; }
         public bool GroupPreservesTextAxes { get; init; }
         public double TypographyRotationDegrees => TypographyRotationOverride ?? TextRotationDegrees;

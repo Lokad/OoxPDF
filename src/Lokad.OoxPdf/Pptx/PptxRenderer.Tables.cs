@@ -356,7 +356,8 @@ internal sealed partial class PptxRenderer
                     TableCellTextMeasurement? measured =
                         textMeasurements.Remove(tableTextFrame.TextBody, out TableCellTextMeasurement cellMeasurement)
                             ? cellMeasurement : null;
-                    PptxTextFrameModel model = await BuildTableCellTextFrameModelAsync(tableTextFrame, context, measurement: measured).ConfigureAwait(false);
+                    PptxTextFrameModel model = await BuildTableCellTextFrameModelAsync(tableTextFrame, context, measurement: measured,
+                        tableTop: frameTop).ConfigureAwait(false);
                     textFrames?.Add(ToSnapshot(model));
                     var (spans, allVisibleTextClipped) = await BuildTableCellTextSpansAsync(model, context).ConfigureAwait(false);
                     textSpans.AddRange(spans);

@@ -532,6 +532,22 @@ internal sealed partial class PptxRenderer
         return adjusted is null ? line : line with { Spans = adjusted };
     }
 
+    private static TextRun IncludeTableMarkerTopInk(TextRun run, PptxTextGlyphSpanLayout glyphs,
+        double tableTop, TextAdvanceEstimator advanceEstimator)
+    {
+        // A list marker can paint into the preceding row. Its clip stays
+        // within the table, and the admitted line keeps the original row.
+        double originalTop = run.ClipY + run.ClipHeight;
+        double top = originalTop;
+        double pdfFontSize = OfficePdfTextEmissionProfile.FontSize(run.FontSize);
+        foreach (var glyph in glyphs.Glyphs)
+        {
+            if (TryReadVerticalGlyphInk(run, glyph, pdfFontSize, advanceEstimator, out _, out double inkTop))
+                top = Math.Max(top, Math.Min(inkTop, tableTop));
+        }
+        return top > originalTop ? run with { ClipHeight = top - run.ClipY } : run;
+    }
+
     private static bool TryReadVerticalGlyphInk(TextRun run, PptxTextGlyphLayout glyph, double fontSize,
         TextAdvanceEstimator advanceEstimator, out double bottom, out double top)
     {

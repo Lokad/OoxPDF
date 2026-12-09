@@ -95,6 +95,32 @@ internal static class PptxBreakCompositionTests
                 .Any(show => show.Text.Contains('H'))).Clip;
     }
 
+    public static void PptxImplicitTableClipKeepsAdmittedListMarkerInk()
+    {
+        PdfPage control = Render(table: true, "t", autofit: false, "list-marker", literal: false, height: 24, clip: false);
+        PdfRectangle row = DocxNoteClippingTests.ReadPhysicalPaintFrames(control)
+            .Single(frame => DocxCommentsTests.ReadEmbeddedGlyphTextShows(new PdfPage(control.Width, control.Height, frame.Block, control.Fonts))
+                .Any(show => show.Text == "Hg")).Clip;
+        var body = PortableRenderingTests.ReadPaintedSourceLabel(control, "Hg", requiredClip: row);
+        foreach (var (label, size, marker) in new[]
+        {
+            ("•", 300000, """<a:buChar char="•"/>"""),
+            ("1.", 200000, """<a:buAutoNum type="arabicPeriod"/>""")
+        })
+        {
+            string bullet = $"""<a:buSzPct val="{size}"/><a:buFont typeface="DejaVu Sans"/>{marker}""";
+            PdfPage page = Render(table: true, "t", autofit: false, "list-marker", literal: false, height: 24, clip: false,
+                bullet: bullet);
+            var glyphs = PortableRenderingTests.ReadPaintedSourceLabel(page, label);
+            TestAssert.True(glyphs.Any(glyph => glyph.Ink.Y + glyph.Ink.Height > row.Y + row.Height),
+                "The admitted list marker paints above its row.");
+            TestAssert.True(PortableRenderingTests.ReadPaintedSourceLabel(page, "Hg", requiredClip: row).SequenceEqual(body),
+                "The body keeps its baseline and cell clip.");
+            PdfPage clipped = Render(table: true, "t", autofit: false, "list-marker", literal: false, height: 24, bullet: bullet);
+            TestAssert.Throws<InvalidOperationException>(() => PortableRenderingTests.ReadPaintedSourceLabel(clipped, label));
+        }
+    }
+
     public static void PptxTableTabStopsKeepWordsAndReservedLines()
     {
         foreach (var (stop, expectedAdvance) in new (int?, double)[] { (null, 48d), (58, 24d), (30, 0d) })
@@ -143,7 +169,7 @@ internal static class PptxBreakCompositionTests
     }
 
     private static PdfPage Render(bool table, string anchor, bool autofit, string variant, bool literal, double height, bool clip = true,
-        double width = 288, int? defaultTabSize = null)
+        double width = 288, int? defaultTabSize = null, string bullet = "")
     {
         string text = variant switch
         {
@@ -158,6 +184,7 @@ internal static class PptxBreakCompositionTests
             "tab" => Run("AA&#x9;BBB", 20),
             "shifted" => Run("H", 20) + Run("g", 20, baseline: -30000),
             "unshifted" => Run("H", 20) + Run("g", 20),
+            "list-marker" => Run("Hg", 20),
             "fixed-prose" or "natural-prose" => Run("Alpha Beta Gamma"),
             _ when literal => Run("Alpha&#xA;Beta&#xA;Gamma"),
             _ => Run("Alpha") + Break() + Run("Beta") + Break() + Run("Gamma")
@@ -172,15 +199,17 @@ internal static class PptxBreakCompositionTests
         string tabAttribute = defaultTabSize is { } stop ? FormattableString.Invariant($""" defTabSz="{stop * 12700}" """) : "";
         string body = $$"""
             <a:bodyPr anchor="{{anchor}}"{{clipAttribute}} lIns="0" rIns="0" tIns="0" bIns="0">{{(autofit ? "<a:noAutofit/>" : "")}}</a:bodyPr><a:lstStyle/>
-            <a:p><a:pPr{{tabAttribute}}>{{spacing}}<a:defRPr sz="2400"><a:latin typeface="DejaVu Sans"/></a:defRPr></a:pPr>{{text}}</a:p>
+            <a:p><a:pPr{{tabAttribute}}>{{spacing}}{{bullet}}<a:defRPr sz="2400"><a:latin typeface="DejaVu Sans"/></a:defRPr></a:pPr>{{text}}</a:p>
             """;
         string emuHeight = ((int)(height * 12700)).ToString(System.Globalization.CultureInfo.InvariantCulture);
         string emuWidth = FormattableString.Invariant($"{(int)(width * 12700)}");
+        string precedingRow = variant == "list-marker" ? """<a:tr h="609600"><a:tc><a:tcPr/></a:tc></a:tr>""" : "";
+        string tableHeight = FormattableString.Invariant($"{(int)((height + (precedingRow.Length == 0 ? 0d : 48d)) * 12700)}");
         string content = table ? $$"""
             <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="Break composition table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
-            <p:xfrm><a:off x="914400" y="914400"/><a:ext cx="{{emuWidth}}" cy="{{emuHeight}}"/></p:xfrm>
+            <p:xfrm><a:off x="914400" y="914400"/><a:ext cx="{{emuWidth}}" cy="{{tableHeight}}"/></p:xfrm>
             <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/>
-            <a:tblGrid><a:gridCol w="{{emuWidth}}"/></a:tblGrid><a:tr h="{{emuHeight}}"><a:tc><a:txBody>{{body}}</a:txBody>
+            <a:tblGrid><a:gridCol w="{{emuWidth}}"/></a:tblGrid>{{precedingRow}}<a:tr h="{{emuHeight}}"><a:tc><a:txBody>{{body}}</a:txBody>
             <a:tcPr anchor="{{anchor}}" marL="0" marR="0" marT="0" marB="0"/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>
             """ : $$"""
             <p:sp><p:nvSpPr><p:cNvPr id="2" name="Break composition"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>

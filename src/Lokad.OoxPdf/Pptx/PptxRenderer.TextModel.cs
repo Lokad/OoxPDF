@@ -474,7 +474,8 @@ internal sealed partial class PptxRenderer
         PptxTableCellTextFrame tableFrame,
         PptxRenderContext context,
         bool estimateVerticalOffset = true,
-        TableCellTextMeasurement? measurement = null)
+        TableCellTextMeasurement? measurement = null,
+        double? tableTop = null)
     {
         PptxDocument document = context.Document;
         XElement textBody = tableFrame.TextBody;
@@ -611,7 +612,7 @@ internal sealed partial class PptxRenderer
             verticalOffset,
             orientation,
             ShapeFontPaint: null,
-            paragraphs);
+            paragraphs) { TableTop = tableTop };
         if (measurement?.VerticalSlots is not { } slots) return model;
 
         // The slot layout keeps the physical cell frame for every glyph.
