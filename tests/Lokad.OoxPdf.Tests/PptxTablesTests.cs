@@ -305,6 +305,27 @@ internal static class PptxTablesTests
             before + MergedRowTestRow(24, sourceCell, MergedRowTestCell([], 18)) + after, null);
     }
 
+    public static void PptxHorizontalTableCellFontSizeOwnsRowGrowthAndPaint()
+    {
+        string cell = MergedRowTestCell(["First label", "Second label", "Last label"], 20);
+        const string body = """<a:bodyPr wrap="square"/>""";
+        const string scaledBody = """<a:bodyPr wrap="square"><a:normAutofit fontScale="50000"/></a:bodyPr>""";
+        PdfPage control = Render(cell);
+        PdfPage withScale = Render(cell.Replace(body, scaledBody, StringComparison.Ordinal));
+        TestAssert.Equal(control.Content, withScale.Content);
+
+        var first = PortableRenderingTests.ReadPaintedSourceLabel(withScale, "First label");
+        var last = PortableRenderingTests.ReadPaintedSourceLabel(withScale, "Last label");
+        var following = PortableRenderingTests.ReadPaintedSourceLabel(withScale, "Following row");
+        TestAssert.True(first[0].Origin.Y - last[0].Origin.Y >= 40d &&
+            last[0].Origin.Y - following[0].Origin.Y >= 20d,
+            "The authored font height contributes to row growth before the next row paints.");
+
+        PdfPage Render(string sourceCell) => RenderMergedRowTestTable(72, 48,
+            MergedRowTestRow(24, sourceCell, MergedRowTestCell([], 20)) +
+            MergedRowTestRow(24, MergedRowTestCell(["Following row"], 20), MergedRowTestCell([], 20)), null);
+    }
+
     public static void PptxTableCellWritingDirectionOwnsVisibleLabel()
     {
         PdfPage cellDirections = RenderMergedRowTestTable(72, 410,

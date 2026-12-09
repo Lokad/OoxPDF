@@ -504,6 +504,8 @@ internal sealed partial class PptxRenderer
             TextBodyAllowsWrapping(baseBodyProperties);
         PptxTextBodyProperties bodyProperties = baseBodyProperties with
         {
+            // PowerPoint grows ordinary table rows using the authored font size.
+            FontScale = horizontalCell ? 1d : baseBodyProperties.FontScale,
             Insets = tableFrame.Insets,
             InsetSources = tableFrame.InsetSources,
             InsetValues = tableFrame.InsetValues,

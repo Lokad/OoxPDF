@@ -7345,6 +7345,7 @@
     "=PptxTableCellLayoutReusesSourceAndTrimsOnlyLeadingEmptyParagraphs",
     "=PptxTableCellWritingDirectionOwnsVisibleLabel",
     "=PptxHorizontalTableCellColumnsShareFullWidthAndRowGrowth",
+    "=PptxHorizontalTableCellFontSizeOwnsRowGrowthAndPaint",
     "PptxMergedTableNeighborsKeepAllSourceContent",
     "PptxMergedTableColumnsKeepStyleAndLinkOwnership",
     "PptxMergedTableHeightMatchesFlaglessRecovery",
