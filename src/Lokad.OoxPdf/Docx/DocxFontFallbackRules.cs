@@ -57,7 +57,8 @@ internal static class DocxFontFallbackRules
         "MS Gothic",
         "Microsoft YaHei",
         "WenQuanYi Zen Hei",
-        "IPAGothic"
+        "IPAGothic",
+        "Noto Sans JP"
     ];
 
     internal static bool NeedsEastAsianFallback(string text, OpenTypeFont primary, CancellationToken cancellationToken)
