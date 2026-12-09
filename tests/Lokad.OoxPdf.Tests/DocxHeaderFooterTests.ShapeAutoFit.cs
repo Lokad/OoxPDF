@@ -286,6 +286,66 @@ internal static partial class DocxHeaderFooterTests
             .Select(frame => frame.Clip).Where(clip => Math.Abs(clip.Width - 200d) < 0.001d).Distinct().Single();
     }
 
+    public static void DocxFloatingBodyTextBoxShapeAutoFitKeepsBodyLabelUncovered()
+    {
+        const string boxLabel = "BOXCONTROL", bodyLabel = "BODYCONTROL";
+        DocxParagraphElement Paragraph(string label) => new(DocxTests.CreateDocxLayoutParagraph(label, 10d, 20d));
+        var drawing = DocxTests.CreateFloatingTextBoxDrawing([Paragraph(boxLabel)]) with
+        {
+            HorizontalOffsetValue = "127000",
+            VerticalRelativeFromValue = "paragraph",
+            VerticalOffsetValue = "0",
+            TextBoxBackingFill = (new(255, 255, 255), 1d),
+            TextBoxInsetLeftValue = "0",
+            TextBoxInsetRightValue = "0"
+        };
+
+        foreach (var (mode, geometry) in new[]
+        {
+            (OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout),
+            (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+        })
+        {
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            PdfPage fixedBox = Render(false, 108);
+            PdfPage fittedBox = Render(true, 108);
+            PdfRectangle fixedFill = ReadBoxBacking(fixedBox);
+            PdfRectangle fittedFill = ReadBoxBacking(fittedBox);
+            TestAssert.Equal(fixedFill.X, fittedFill.X);
+            TestAssert.Equal(fixedFill.Width, fittedFill.Width);
+            TestAssert.True(Math.Abs(fixedFill.Y + fixedFill.Height - fittedFill.Y - fittedFill.Height) < .002d,
+                "The saved and fitted frames share their top edge.");
+            TestAssert.Equal(fittedFill, ReadBoxBacking(Render(true, 8)));
+
+            string[] labels = [boxLabel, bodyLabel];
+            var fixedInk = PortableRenderingTests.ReadPaintedSourceLabels(fixedBox, labels);
+            var fittedInk = PortableRenderingTests.ReadPaintedSourceLabels(fittedBox, labels);
+            TestAssert.True(fixedInk[0].SequenceEqual(fittedInk[0]) && fixedInk[1].SequenceEqual(fittedInk[1]),
+                "Resizing the frame preserves both labels and their placement.");
+            foreach (var glyph in fittedInk[1])
+            {
+                var ink = glyph.Ink;
+                TestAssert.True(ink.X >= fixedFill.X && ink.X + ink.Width <= fixedFill.X + fixedFill.Width &&
+                    ink.Y >= fixedFill.Y && ink.Y + ink.Height < fittedFill.Y,
+                    "The shorter opaque backing clears the body label that the saved backing covers.");
+            }
+
+            PdfPage Render(bool shapeAutoFit, int height)
+            {
+                var document = DocxTests.CreateLayoutTestDocument(
+                    [Paragraph("Anchor"), Paragraph("Intermediate text"), Paragraph(bodyLabel)]) with
+                {
+                    FloatingDrawings = [drawing with
+                    {
+                        ExtentCyValue = (height * 12700).ToString(CultureInfo.InvariantCulture),
+                        UsesTextBoxShapeAutoFit = shapeAutoFit
+                    }]
+                };
+                return renderer.RenderPagesAsync(document, null, default).ToBlockingEnumerable().Single();
+            }
+        }
+    }
+
     public static void DocxSquareCellTextBoxShapeAutoFitKeepsLowerCellLabelUncovered()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
@@ -396,15 +456,16 @@ internal static partial class DocxHeaderFooterTests
         static string Paragraph(string text) =>
             $"<w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"400\" w:lineRule=\"exact\"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>";
 
-        static PdfRectangle ReadBoxBacking(PdfPage page)
-        {
-            string fillOperator = "1 g" + Environment.NewLine;
-            var fill = DocxNoteClippingTests.ReadPhysicalPaintFrames(page, includeVisibleFills: true)
-                .Single(frame => frame.Block.EndsWith(" re f", StringComparison.Ordinal) &&
-                    page.Content.AsSpan(0, frame.ContentOffset).EndsWith(fillOperator, StringComparison.Ordinal));
-            double[] values = fill.Block.Split(' ').Take(4)
-                .Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
-            return new PdfRectangle(values[0], values[1], values[2], values[3]);
-        }
+    }
+
+    static PdfRectangle ReadBoxBacking(PdfPage page)
+    {
+        string fillOperator = "1 g" + Environment.NewLine;
+        var fill = DocxNoteClippingTests.ReadPhysicalPaintFrames(page, includeVisibleFills: true)
+            .Single(frame => frame.Block.EndsWith(" re f", StringComparison.Ordinal) &&
+                page.Content.AsSpan(0, frame.ContentOffset).EndsWith(fillOperator, StringComparison.Ordinal));
+        double[] values = fill.Block.Split(' ').Take(4)
+            .Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
+        return new PdfRectangle(values[0], values[1], values[2], values[3]);
     }
 }

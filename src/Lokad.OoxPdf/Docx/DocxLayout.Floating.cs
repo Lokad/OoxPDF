@@ -1606,13 +1606,19 @@ internal sealed partial class DocxLayoutEngine
             (verticalPlacement.Source == DocxAnchorPlacementSource.Offset ||
                 string.Equals(verticalAlign, "top", StringComparison.OrdinalIgnoreCase)))
         {
-            // A stale square box can cover the surrounding cell text with
-            // its backing. Fit it to measured text at the same top and width.
-            // The wrap-none path still recovers content below the saved clip.
+            // A body box that does not wrap surrounding text takes its height
+            // from the measured content. A stale backing can cover body text.
             var (_, topInset, _, bottomInset) = ResolveTextBoxContentInsets(drawing);
             double requiredHeight = box.ContentHeight + topInset + bottomInset;
             if (requiredHeight > 0d && double.IsFinite(requiredHeight))
-                extentHeight = shrinkCellBox ? Math.Min(savedHeight, requiredHeight) : Math.Max(savedHeight, requiredHeight);
+            {
+                if (shrinkCellBox)
+                    extentHeight = Math.Min(savedHeight, requiredHeight);
+                else if (hasBodyParagraphOwner && box.HasResolvedCounterInputs)
+                    extentHeight = requiredHeight;
+                else
+                    extentHeight = Math.Max(savedHeight, requiredHeight);
+            }
         }
         DocxWrapExclusionFrame? wrapExclusion = CreateWrapExclusionFrame();
         return new DocxFloatingDrawingLayout(
