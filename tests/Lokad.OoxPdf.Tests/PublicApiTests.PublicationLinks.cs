@@ -136,7 +136,10 @@ internal static partial class PublicApiTests
             foreach (string entry in Directory.EnumerateDirectories(root).Where(entry =>
                 (File.GetAttributes(entry) & FileAttributes.ReparsePoint) != 0).ToArray())
             {
-                Directory.Delete(entry);
+                // Removing one link can leave the next dangling. Unlink on Unix
+                // without resolving the target, and remove Windows junctions as directories.
+                if (OperatingSystem.IsWindows()) Directory.Delete(entry);
+                else File.Delete(entry);
             }
             Directory.Delete(root, recursive: true);
         }
