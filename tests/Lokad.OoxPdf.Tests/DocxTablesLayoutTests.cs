@@ -14,6 +14,66 @@ namespace Lokad.OoxPdf.Tests;
 
 internal static class DocxTablesLayoutTests
 {
+    public static void DocxMergedHeadingUsesCorroboratedTracksWhenItsGridIsShort()
+    {
+        const string savedTrack = """<w:gridCol w:w="4985"/>""";
+        const string explicitGrid = savedTrack + """<w:gridCol w:w="4986"/><w:gridCol w:w="0"/>""";
+        foreach (var (mode, geometry) in new[]
+        {
+            (OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout),
+            (OoxPdfDocxMarkupMode.AllMarkup, OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup)
+        })
+        {
+            DocxDocument inferred = Read(3, 4985, savedTrack);
+            double[] expectedTracks = [249.25d, 249.3d, 0d];
+            TestAssert.True(Tracks(inferred).SequenceEqual(expectedTracks), "The two independent tracks have widths and the trailing span adds no saved width.");
+            TestAssert.True(Tracks(Read(2, 4985, savedTrack)).SequenceEqual([249.25d]),
+                "A heading ending at the last corroborated track keeps its usual sizing.");
+            TestAssert.True(Tracks(Read(3, 12000, savedTrack)).SequenceEqual([249.25d]),
+                "The fallback keeps a conflicting authored width.");
+            const string fixedTotal = """<w:tblW w:type="dxa" w:w="10000"/>""";
+            TestAssert.True(Tracks(Read(3, 4985, savedTrack, fixedTotal)).SequenceEqual([249.25d]),
+                "An authored table width still owns the grid.");
+
+            var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+            PdfPage actual = renderer.RenderPagesAsync(inferred, null, default).ToBlockingEnumerable().Single();
+            PdfPage explicitPage = renderer.RenderPagesAsync(Read(3, 4985, explicitGrid), null, default).ToBlockingEnumerable().Single();
+            TestAssert.Equal(explicitPage.Content, actual.Content);
+            DocxInlineCompositionTests.AssertSourceLabelsPaint(actual, mode, ["HEADING", "LEFT", "RIGHT"], "merged heading tracks");
+
+            DocxDocument Read(int span, int headingWidth, string grid, string tableWidth = "")
+            {
+                using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = $$"""
+                        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+                          <w:tbl>
+                            <w:tblPr>{{tableWidth}}<w:tblBorders>
+                              <w:top w:val="single" w:sz="8"/><w:left w:val="single" w:sz="8"/>
+                              <w:bottom w:val="single" w:sz="8"/><w:right w:val="single" w:sz="8"/>
+                            </w:tblBorders></w:tblPr>
+                            <w:tblGrid>{{grid}}</w:tblGrid>
+                            <w:tr><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="{{headingWidth}}"/><w:gridSpan w:val="{{span}}"/></w:tcPr>
+                              <w:p><w:r><w:t>HEADING</w:t></w:r></w:p>
+                            </w:tc></w:tr>
+                            <w:tr>
+                              <w:tc><w:tcPr><w:tcW w:type="dxa" w:w="4985"/></w:tcPr><w:p><w:r><w:t>LEFT</w:t></w:r></w:p></w:tc>
+                              <w:tc><w:tcPr><w:tcW w:type="dxa" w:w="4986"/></w:tcPr><w:p><w:r><w:t>RIGHT</w:t></w:r></w:p></w:tc>
+                            </w:tr>
+                          </w:tbl>
+                          <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+                        </w:body></w:document>
+                        """
+                });
+                return DocxTests.ReadDocx(input, mode);
+            }
+        }
+
+        static IReadOnlyList<double> Tracks(DocxDocument doc) => doc.BodyElements.OfType<DocxTableElement>().Single().Table.ColumnWidthsPoints;
+    }
+
     public static void DocxContextualTableSpacingFollowsCellEdgesAndRowMarks()
     {
         foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })

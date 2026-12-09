@@ -257,10 +257,10 @@ internal sealed partial class DocxReader
     }
 
     private static double[]? RefineSavedGrid(IReadOnlyList<double> saved, IReadOnlyList<DocxTableRow> rows,
-        CancellationToken token)
+        bool allowUnspecifiedTrailingTracks, CancellationToken token)
     {
         // A complete row of explicit widths can subdivide the saved tracks.
-        // Every row must corroborate that partition, including its total width.
+        // Every row must corroborate the boundaries in that partition.
         const double tolerance = .001d;
         DocxTableRow? full = null;
         foreach (DocxTableRow row in rows)
@@ -295,8 +295,10 @@ internal sealed partial class DocxReader
             if (boundary == boundaries.Length || Math.Abs(boundaries[boundary++] - savedBoundary) > tolerance)
                 return null;
         }
-        if (boundary != boundaries.Length) return null;
+        bool extendsSavedWidth = boundary != boundaries.Length;
+        if (extendsSavedWidth && !allowUnspecifiedTrailingTracks) return null;
 
+        int refinedCount = widths.Length;
         foreach (DocxTableRow row in rows)
         {
             token.ThrowIfCancellationRequested();
@@ -304,14 +306,30 @@ internal sealed partial class DocxReader
             foreach (DocxTableCell cell in row.Cells)
             {
                 int end = column + cell.GridSpan;
-                if (end > widths.Length || cell.Revisions.Count != 0 || cell.PreferredWidthKind != DocxTableWidthKind.Dxa ||
-                    cell.PreferredWidthPoints is not (> 0d and double width) ||
-                    Math.Abs(boundaries[end] - boundaries[column] - width) > tolerance)
+                if (column >= widths.Length || cell.Revisions.Count != 0 || cell.PreferredWidthKind != DocxTableWidthKind.Dxa ||
+                    cell.PreferredWidthPoints is not (> 0d and double width))
                     return null;
+                if (end <= widths.Length)
+                {
+                    if (Math.Abs(boundaries[end] - boundaries[column] - width) > tolerance)
+                        return null;
+                }
+                else
+                {
+                    // The span alone claims the missing tracks. Its preferred width is
+                    // already covered by the corroborated columns. Treat the extra tracks as unsized.
+                    if (!allowUnspecifiedTrailingTracks || end > MaxInferredGridColumns ||
+                        !cell.HasHorizontalTextDirection || cell.UsesFixedRowLayout || cell.FitText || cell.NoWrapSuppressesTextWrapping ||
+                        width > boundaries[^1] - boundaries[column] + tolerance)
+                        return null;
+                    refinedCount = Math.Max(refinedCount, end);
+                }
                 column = end;
             }
-            if (column != widths.Length) return null;
+            if (column < widths.Length) return null;
         }
+        if (refinedCount == widths.Length && extendsSavedWidth) return null;
+        if (refinedCount != widths.Length) Array.Resize(ref widths, refinedCount);
         return widths;
     }
 

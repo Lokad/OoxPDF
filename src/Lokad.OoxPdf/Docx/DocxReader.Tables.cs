@@ -533,10 +533,6 @@ internal sealed partial class DocxReader
 
             columns = Enumerable.Repeat(72d, inferredGridColumns).ToArray();
         }
-        else if (canRefineGrid && extendsSavedGrid && RefineSavedGrid(columns, rows, cancellationToken) is { } refined)
-        {
-            columns = refined;
-        }
 
         XElement? position = tableProperties?.Element(WordprocessingNamespace + "tblpPr");
         var preferredWidth = ReadPreferredWidth(tableWidth) ?? tableStyle.Table.PreferredWidth;
@@ -571,6 +567,18 @@ internal sealed partial class DocxReader
                 position.Attribute(WordprocessingNamespace + "tblpYSpec") is null &&
                 ReadSignedTwipsMeasure(ReadToken(position, "tblpY")) is < 0d
         };
+        if (canRefineGrid && extendsSavedGrid)
+        {
+            bool allowUnspecifiedTrailingTracks = result is
+            {
+                LayoutValue: null or "autofit", Alignment: DocxTextAlignment.Left,
+                VisualRightToLeft: false, HasFloatingPosition: false,
+                EffectivePreferredWidth: (DocxTableWidthKind.Auto, not > 0d)
+            };
+            if (RefineSavedGrid(columns, rows, allowUnspecifiedTrailingTracks, cancellationToken) is { } refined)
+                result = result with { ColumnWidthsPoints = refined };
+        }
+
         // With no saved or preferred total width, agreeing cells can supply the grid.
         // The layout engine still applies the existing sizing and wrapping rules.
         if (recoveredWidths is not null && result.EffectivePreferredWidth is (DocxTableWidthKind.Auto, not > 0d))
