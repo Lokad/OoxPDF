@@ -1893,6 +1893,13 @@ internal static class DocxGlyphlessAnchorTests
             var visible = Render(Mark("""<w:vanish w:val="0"/>"""));
             var ordinary = Render("", text.Replace(frame, "", StringComparison.Ordinal));
             TestAssert.Equal(removed.Single().Content, hidden.Single().Content);
+            TestAssert.Equal(hidden.Single().Content, Render(Mark(vanish), storedGroup: true).Single().Content);
+            TestAssert.Equal(hidden.Single().Content, Render(Mark(vanish), storedOwner: true).Single().Content);
+            const string bookmark = """
+                <w:bookmarkStart w:id="1" w:name="BetweenFrameAndOwner"/><w:bookmarkEnd w:id="1"/>
+                """;
+            TestAssert.Equal(Render(Mark(vanish), divider: bookmark).Single().Content,
+                Render(Mark(vanish), storedGroup: true, storedOwner: true, divider: bookmark).Single().Content);
             var (page, x, y) = FindLabel(hidden, ink);
             var (_, afterX, afterY) = FindLabel(hidden, following);
             var (_, visibleX, visibleY) = FindLabel(visible, ink);
@@ -1950,9 +1957,15 @@ internal static class DocxGlyphlessAnchorTests
             string TextWithBorder(string border) => text.Replace(frame, frame + border, StringComparison.Ordinal);
             string Mark(string runProperties, string border = "") =>
                 $"<w:p><w:pPr>{frame}{border}<w:rPr>{runProperties}</w:rPr></w:pPr></w:p>";
-            PdfPage[] Render(string first, string? content = null) =>
-                RenderFrameBody(Paragraph(before) + first + (content ?? text) + Paragraph(following),
-                    15840, resolver, mode, geometry);
+            PdfPage[] Render(string first, string? content = null, bool storedGroup = false, bool storedOwner = false,
+                string divider = "")
+            {
+                string group = first + (content ?? text);
+                string owner = Paragraph(following);
+                if (storedGroup) group = $"<w:sdt><w:sdtPr/><w:sdtContent>{group}</w:sdtContent></w:sdt>";
+                if (storedOwner) owner = $"""<w:customXml w:element="owner">{owner}</w:customXml>""";
+                return RenderFrameBody(Paragraph(before) + group + divider + owner, 15840, resolver, mode, geometry);
+            }
         }
     }
 

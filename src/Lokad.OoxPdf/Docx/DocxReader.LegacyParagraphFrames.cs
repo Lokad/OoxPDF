@@ -13,22 +13,26 @@ internal sealed partial class DocxReader
         bool HasVanishedLeadingMark = false);
 
     private static void TrackLegacyParagraphFrame(XElement source, DocxParagraph paragraph, int block,
-        XElement? precedingLegacyPictureFrame, ref PendingLegacyParagraphFrame? pending, ref PendingLegacyParagraphFrame? pendingTable,
+        XElement? precedingSourceBlock, XElement? precedingLegacyPictureFrame,
+        ref PendingLegacyParagraphFrame? pending, ref PendingLegacyParagraphFrame? pendingTable,
         ref List<DocxLegacyParagraphFrame>? frames, bool ignoreHardBreaks, CancellationToken token)
     {
         var current = pending;
         var table = pendingTable;
         pending = pendingTable = null;
-        if (source.Parent?.Name != WordprocessingNamespace + "body" || paragraph.HasDeletedParagraphMark ||
-            paragraph.HasStyleSeparator || paragraph.Revisions.Count != 0 || paragraph.PropertyRevision is not null)
+        if (paragraph.HasDeletedParagraphMark || paragraph.HasStyleSeparator || paragraph.Revisions.Count != 0 ||
+            paragraph.PropertyRevision is not null ||
+            DocxSourceXml.FindStoredSourceOwner(source, token, inlineContent: false)?.Name != WordprocessingNamespace + "body")
             return;
 
         XElement? preceding = AdjacentSourceElement(source, previous: true);
+        if (preceding != precedingSourceBlock && AreAdjacentStoredBodyBlocks(precedingSourceBlock, source, token))
+            preceding = precedingSourceBlock;
         if (table?.LastParagraph != preceding) table = null;
         XElement? properties = source.Element(WordprocessingNamespace + "pPr");
         XElement? frame = properties?.Element(WordprocessingNamespace + "framePr");
         bool crossesFramedTable = frame is null && table is not null && current is { Drawing.IsAutomaticPageLegacyFrame: true } &&
-            AdjacentSourceElement(table.LastParagraph, previous: true) == current.LastParagraph;
+            AreAdjacentStoredBodyBlocks(current.LastParagraph, table.LastParagraph, token);
         if (!crossesFramedTable && current?.LastParagraph != preceding) current = null;
 
         if (frame is null)
@@ -519,6 +523,19 @@ internal sealed partial class DocxReader
         paddingEmus = (ReadFrameTwips(top, "space") ?? 0) * perPoint;
         strokeColor = color;
         return true;
+    }
+
+    private static bool AreAdjacentStoredBodyBlocks(XElement? previous, XElement next, CancellationToken token)
+    {
+        if (previous is null ||
+            DocxSourceXml.FindStoredSourceOwner(previous, token, inlineContent: false) is not { } body ||
+            body.Name != WordprocessingNamespace + "body" ||
+            DocxSourceXml.FindStoredSourceOwner(next, token, inlineContent: false) != body)
+            return false;
+
+        // The layout sequence omits some markers and unknown blocks.
+        // Confirm that only transparent wrappers separate these sources.
+        return DocxSourceXml.EnumerateFollowingStoredContent(previous, body, token, inlineContent: false).FirstOrDefault() == next;
     }
 
     private static XElement? AdjacentSourceElement(XElement element, bool previous)

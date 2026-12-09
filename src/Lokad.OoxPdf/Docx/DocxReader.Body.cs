@@ -66,12 +66,15 @@ internal sealed partial class DocxReader
         }
         IEnumerable<XElement> bodyChildren = document.Descendants(WordprocessingNamespace + "body").Elements();
         bool followsOrdinarySeparator = false;
+        XElement? previousSourceBlock = null;
         (int Start, XElement Next)? hiddenMarkSequence = null;
         foreach (var (scopedElement, tableFragments) in EnumerateLogicalTableBlocks(
             bodyChildren, styles, markupMode, cancellationToken, readCommentBoundaries: projectCommentSelections))
         {
             cancellationToken.ThrowIfCancellationRequested();
             XElement element = scopedElement.Element;
+            XElement? precedingSourceBlock = previousSourceBlock;
+            previousSourceBlock = tableFragments is { Count: > 0 } ? tableFragments[^1].Element : element;
             int? precedingHiddenMarks = hiddenMarkSequence is { } sequence && ReferenceEquals(element, sequence.Next)
                 ? sequence.Start : null;
             hiddenMarkSequence = null;
@@ -317,7 +320,7 @@ internal sealed partial class DocxReader
                             framedPicture with { LayoutBlockIndex = blockIndex });
                     }
                     if (canTrackLegacyFrame && framedPicture is null && flowFields.Count == 0)
-                        TrackLegacyParagraphFrame(element, paragraph, blockIndex, precedingLegacyPictureFrame,
+                        TrackLegacyParagraphFrame(element, paragraph, blockIndex, precedingSourceBlock, precedingLegacyPictureFrame,
                             ref pendingLegacyFrame, ref pendingLegacyTableFrame, ref legacyParagraphFrames,
                             ignoreHardBreaks: !honorHardBreaks, cancellationToken);
                     if (canTrackVmlTextBox && blockIndex == elements.Count - 1 && flowFields.Count == 0 &&
@@ -374,7 +377,7 @@ internal sealed partial class DocxReader
                     }
                 }
                 if (pendingLegacyTableFrame is null || pendingLegacyFrame is not { Drawing.IsAutomaticPageLegacyFrame: true } frame ||
-                    AdjacentSourceElement(element, previous: true) != frame.LastParagraph)
+                    !AreAdjacentStoredBodyBlocks(frame.LastParagraph, element, cancellationToken))
                     pendingLegacyFrame = null;
                 comments?.FinishGroup(cancellationToken);
             }
