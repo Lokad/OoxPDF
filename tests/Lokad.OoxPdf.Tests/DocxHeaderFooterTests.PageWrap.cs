@@ -146,6 +146,9 @@ internal static partial class DocxHeaderFooterTests
                 OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup);
             var exhausted = Render(195, positioned: true);
             TestAssert.Equal(labels.Length, exhausted.Length);
+            var stored = Render(195, positioned: true, storeLeftTable: true);
+            TestAssert.True(exhausted.Select(p => p.Content).SequenceEqual(stored.Select(p => p.Content)),
+                "The header's stored table keeps both column exclusions and the folios on all three sheets.");
             for (int i = 0; i < exhausted.Length; i++)
             {
                 string folio = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -176,9 +179,10 @@ internal static partial class DocxHeaderFooterTests
             TestAssert.True(ordinary[1][0].Origin.Y > ordinary[2][0].Origin.Y,
                 "Ordinary tables continue to occupy the header's flow in source order.");
 
-            PdfPage[] Render(int height, bool positioned, bool includeRight = true)
+            PdfPage[] Render(int height, bool positioned, bool includeRight = true, bool storeLeftTable = false)
             {
-                string story = StaticTableWrapParagraph(header) + Table(480, leftTable, folio: true);
+                string left = Table(480, leftTable, folio: true);
+                string story = StaticTableWrapParagraph(header) + (storeLeftTable ? StoreStaticTable(left) : left);
                 if (includeRight) story += Table(3120, rightTable, folio: false);
                 return RenderStaticTableWrapDocument(renderer, mode, labels, story, header: true);
 
@@ -212,6 +216,9 @@ internal static partial class DocxHeaderFooterTests
 
             var fullWidth = Render(nearBottom, width: 5040, height: 80, labels);
             TestAssert.Equal(2, fullWidth.Length);
+            var stored = Render(nearBottom, width: 5040, height: 80, labels, storeTable: true);
+            TestAssert.True(fullWidth.Select(p => p.Content).SequenceEqual(stored.Select(p => p.Content)),
+                "The footer's stored table keeps its page-relative exclusion on both sheets.");
             var firstSheet = PortableRenderingTests.ReadPaintedSourceLabels(fullWidth[0], [.. labels[..18], table, footer]);
             PortableRenderingTests.ReadPaintedSourceLabels(fullWidth[1], [.. labels[18..], table, footer]);
             TestAssert.True(firstSheet.Take(9).All(line => line[0].Origin.X == 24) &&
@@ -225,8 +232,9 @@ internal static partial class DocxHeaderFooterTests
                     w:topFromText="200" w:bottomFromText="300"/>
                 """;
             string[] shortBody = labels[..4];
-            var middle = PortableRenderingTests.ReadPaintedSourceLabels(Render(midPage, 5040, 36, shortBody).Single(),
-                [.. shortBody, table, footer]);
+            PdfPage middlePage = Render(midPage, 5040, 36, shortBody).Single();
+            TestAssert.Equal(middlePage.Content, Render(midPage, 5040, 36, shortBody, storeTable: true).Single().Content);
+            var middle = PortableRenderingTests.ReadPaintedSourceLabels(middlePage, [.. shortBody, table, footer]);
             var shiftedFooter = PortableRenderingTests.ReadPaintedSourceLabels(
                 Render(midPage, 5040, 36, shortBody, footerDistance: 480).Single(), [.. shortBody, table, footer]);
             TestAssert.True(middle[1][0].Origin.Y > middle[4][0].Origin.Y &&
@@ -237,14 +245,17 @@ internal static partial class DocxHeaderFooterTests
             TestAssert.True(shiftedFooter[5][0].Origin.Y > middle[5][0].Origin.Y,
                 "Footer distance moves ordinary footer text while the positioned table retains its margin anchor.");
 
-            PdfPage[] Render(string anchor, int width, int height, string[] body, int footerDistance = 120)
+            PdfPage[] Render(string anchor, int width, int height, string[] body, int footerDistance = 120, bool storeTable = false)
             {
-                string story = StaticTableWrapTable(anchor, width, height, StaticTableWrapParagraph(table)) +
-                    StaticTableWrapParagraph(footer);
+                string tableMarkup = StaticTableWrapTable(anchor, width, height, StaticTableWrapParagraph(table));
+                string story = (storeTable ? StoreStaticTable(tableMarkup) : tableMarkup) + StaticTableWrapParagraph(footer);
                 return RenderStaticTableWrapDocument(renderer, mode, body, story, header: false, footerDistance);
             }
         }
     }
+
+    private static string StoreStaticTable(string table) =>
+        $"<w:sdt><w:sdtPr><w:richText/></w:sdtPr><w:sdtContent>{table}</w:sdtContent></w:sdt>";
 
     private static PdfPage[] RenderStaticTableWrapDocument(DocxRenderer renderer, OoxPdfDocxMarkupMode mode,
         IReadOnlyList<string> labels, string story, bool header, int footerDistance = 120)

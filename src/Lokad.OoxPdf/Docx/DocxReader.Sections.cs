@@ -164,9 +164,9 @@ internal sealed partial class DocxReader
                         if (documentSettings?.CompatibilityMode == 15 && !table.HasFloatingPosition &&
                             element.Parent?.Name == WordprocessingNamespace + "ftr" && tableFragments is not { Count: > 1 })
                             table = table with { AllowsCenteredFooterTopBorder = true };
-                        if (table.HasFloatingPosition && element.Parent?.Name is { } owner &&
+                        if (table.HasFloatingPosition && tableFragments is not { Count: > 1 } &&
+                            DocxSourceXml.FindStoredSourceOwner(element, cancellationToken, inlineContent: false)?.Name is { } owner &&
                             (owner == WordprocessingNamespace + "hdr" || owner == WordprocessingNamespace + "ftr") &&
-                            tableFragments is not { Count: > 1 } &&
                             element.Element(WordprocessingNamespace + "tblPr")?.Element(WordprocessingNamespace + "tblpPr") is { } position)
                             table = table with
                             {
