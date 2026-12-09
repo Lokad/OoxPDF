@@ -248,7 +248,7 @@ internal sealed partial class DocxLayoutEngine
         foreach (var row in table.Rows)
         {
             token.ThrowIfCancellationRequested();
-            if (row.IsHeader || string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase)) return result;
+            if (string.Equals(row.HeightRuleValue, "exact", StringComparison.OrdinalIgnoreCase)) return result;
             foreach (var cell in row.Cells)
                 if (DocxTableCellContent.GetBodyElements(cell).Any(element => element is not DocxParagraphElement) ||
                     DocxFieldText.GetDependencies(DocxTableCellContent.GetBodyElements(cell)) != DocxCounterDependencies.None ||
@@ -257,8 +257,12 @@ internal sealed partial class DocxLayoutEngine
         for (int first = 0; first < table.Rows.Count; first++)
         {
             token.ThrowIfCancellationRequested();
-            int gridColumn = table.Rows[first].GridBefore;
-            foreach (var cell in table.Rows[first].Cells)
+            // An independent header keeps its row floor. Spans that touch
+            // repeated rows still use staged placement.
+            var row = table.Rows[first];
+            if (row.IsHeader) continue;
+            int gridColumn = row.GridBefore;
+            foreach (var cell in row.Cells)
             {
                 bool centered = cell.IsVerticalMergeRestart && allowCenteredSource &&
                     cell.VerticalAlignment == DocxTableCellVerticalAlignment.Center &&
@@ -276,7 +280,7 @@ internal sealed partial class DocxLayoutEngine
                         if (!TryGetCellAtGridColumn(table.Rows[next], gridColumn, out var continuation) ||
                             continuation is null || !continuation.IsVerticalMergeContinuation ||
                             continuation.GridSpan != cell.GridSpan) break;
-                        if (HasMergeContinuationContent(continuation))
+                        if (table.Rows[next].IsHeader || HasMergeContinuationContent(continuation))
                         { last = first; break; }
                         last = next;
                         var covered = table.Rows[next];

@@ -62,7 +62,7 @@ internal static partial class DocxInlineCompositionTests
     public static void DocxInlineCompositionMergeSpansRequireCompleteStaticAdmissionAndKeepRowFloors()
     {
         foreach (string variant in new[] { "complete", "large", "minimum", "exact", "small-page", "forced-break", "inline-page",
-            "dynamic", "unmeasured", "center", "continuation-source", "header", "note-reference" })
+            "dynamic", "unmeasured", "center", "continuation-source", "header", "preceding-header", "note-reference" })
         {
             var source = ReadMutation("CompositionProbes/merged-span-three-rows", OoxPdfDocxMarkupMode.Final, false, false,
                 (xml, w, _) =>
@@ -94,8 +94,17 @@ internal static partial class DocxInlineCompositionTests
                     if (variant == "continuation-source") rows[1].Element(w + "tc")!.Element(w + "p")!
                         .Add(new XElement(w + "r", new XElement(w + "t", "Continuation source.")));
                     if (variant == "header") rows[0].AddFirst(new XElement(w + "trPr", new XElement(w + "tblHeader")));
+                    if (variant == "preceding-header")
+                    {
+                        var header = new XElement(rows[1]);
+                        header.Descendants(w + "vMerge").Single().Remove();
+                        header.Element(w + "tc")!.Element(w + "p")!.Add(new XElement(w + "r", new XElement(w + "t", "Heading")));
+                        header.AddFirst(new XElement(w + "trPr", new XElement(w + "tblHeader")));
+                        rows[0].AddBeforeSelf(header);
+                    }
                 });
-            var equation = source.Tables.Single().Rows[0].Cells[0].Paragraphs[0].Equations.Single();
+            int first = variant == "preceding-header" ? 1 : 0;
+            var equation = source.Tables.Single().Rows[first].Cells[0].Paragraphs[0].Equations.Single();
             double height = variant == "small-page" ? 200d : variant == "large" ? 70d : 28d;
             var prepared = new Dictionary<DocxEquation, DocxPreparedMathParagraph>(ReferenceEqualityComparer.Instance)
             { [equation] = new(equation, new(18d, height - 8d, 8d, []), height - 8d, height + 4d) };
@@ -103,7 +112,7 @@ internal static partial class DocxInlineCompositionTests
             var layout = engine.Create(source, new DocxTests.FamilyWidthTextMeasurer(), default,
                 mathEquations: variant == "unmeasured" ? null : prepared);
             var rows = layout.Pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>()).ToArray();
-            bool admitted = variant is "complete" or "large" or "minimum" or "inline-page";
+            bool admitted = variant is "complete" or "large" or "minimum" or "inline-page" or "preceding-header";
             TestAssert.True(rows.All(row => (row.Table.AdmittedMergeSpanHeights.Count != 0) == admitted),
                 variant + ": Only complete static measured spans may borrow row space. Fixed, partial, dynamic and source-bearing continuations retain staging.");
             if (!admitted) continue;
@@ -114,15 +123,17 @@ internal static partial class DocxInlineCompositionTests
             TestAssert.True(rows.Zip(baseline).All(pair => pair.First.Height + 1e-9d >= pair.Second.Height),
                 variant + ": measured span ownership preserves every pre-existing row floor (within floating-point subtraction precision).");
             if (variant == "minimum") TestAssert.True(rows.All(row => row.Height >= 40d), "Authored minimum heights remain floors.");
+            if (first > 0) TestAssert.Equal(baseline[0].Height, rows[0].Height);
             var table = source.Tables.Single();
-            var cell = table.Rows[0].Cells[0] with { HasVerticalMerge = false, VerticalMergeValue = null };
+            var cell = table.Rows[first].Cells[0] with { HasVerticalMerge = false, VerticalMergeValue = null };
             var standalone = source with { BodyElements = [new DocxTableElement(table with
-                { Rows = [table.Rows[0] with { Cells = [cell] }] })] };
+                { Rows = [table.Rows[first] with { Cells = [cell] }] })] };
             double required = engine.Create(standalone, new DocxTests.FamilyWidthTextMeasurer(), default, mathEquations: prepared)
                 .Pages.SelectMany(page => page.Items.OfType<DocxTableRowLayout>()).Single().Height;
-            TestAssert.True(Math.Abs(rows.Sum(row => row.Height) - Math.Max(baseline.Sum(row => row.Height), required)) < .000001d,
+            TestAssert.True(Math.Abs(rows.Skip(first).Sum(row => row.Height) -
+                Math.Max(baseline.Skip(first).Sum(row => row.Height), required)) < .000001d,
                 "A complete span pays for its measured owner once, beyond existing row floors, rather than expanding its restart plus every continuation.");
-            TestAssert.True(rows.Skip(1).All(row => row.Cells[0].TextLines.Count == 0), "Admitted complete source is painted only at its restart.");
+            TestAssert.True(rows.Skip(first + 1).All(row => row.Cells[0].TextLines.Count == 0), "Admitted complete source is painted only at its restart.");
         }
     }
 }
