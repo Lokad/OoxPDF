@@ -361,11 +361,12 @@ internal sealed partial class DocxReader
     private static DocxStaticPageFrame? ReadStaticPageFrame(XElement paragraph, CancellationToken token)
     {
         XNamespace w = WordprocessingNamespace;
-        bool header = paragraph.Parent?.Name == w + "hdr";
-        if (!header && paragraph.Parent?.Name != w + "ftr") return null;
         var properties = paragraph.Element(w + "pPr");
-        if (properties?.Element(w + "framePr") is not { } frame ||
-            HasPaintedOrUnknownFrameBorder(properties.Element(w + "pBdr")) ||
+        if (properties?.Element(w + "framePr") is not { } frame) return null;
+        XName? owner = DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false)?.Name;
+        bool header = owner == w + "hdr";
+        if (!header && owner != w + "ftr") return null;
+        if (HasPaintedOrUnknownFrameBorder(properties.Element(w + "pBdr")) ||
             properties.Element(w + "pPrChange") is not null ||
             frame.HasElements || frame.Value.Length != 0 ||
             frame.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&

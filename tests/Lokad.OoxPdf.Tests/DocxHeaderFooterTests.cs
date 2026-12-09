@@ -1705,18 +1705,27 @@ internal static partial class DocxHeaderFooterTests
         _ = PortableRenderingTests.ReadPaintedSourceLabel(ordinaryAtBodyEnd[0], bodyLabel);
         _ = PortableRenderingTests.ReadPaintedSourceLabel(partialAtBodyEnd[1], bodyLabel);
 
+        var storedAtBodyEnd = RenderPages(5160, "notBeside", 2400, 1700, fixedBottom: false,
+            bodyLineCount: 18, stored: true);
+        TestAssert.True(partialAtBodyEnd.Select(page => page.Content)
+            .SequenceEqual(storedAtBodyEnd.Select(page => page.Content)),
+            "A footer frame in stored content keeps its paint and the body page break.");
+
         PdfPage Render(int pageY, string? wrap, int offset = 2400, int width = 1700, bool fixedBottom = false,
             string verticalAnchor = "page", int topMargin = 600, string frameBorder = "") =>
             RenderPages(pageY, wrap, offset, width, fixedBottom, bodyLineCount: 1, verticalAnchor, topMargin, frameBorder).Single();
 
         PdfPage[] RenderPages(int pageY, string? wrap, int offset, int width, bool fixedBottom, int bodyLineCount,
-            string verticalAnchor = "page", int topMargin = 600, string frameBorder = "")
+            string verticalAnchor = "page", int topMargin = 600, string frameBorder = "", bool stored = false)
         {
             var w = OoxNamespaces.WordprocessingNamespace;
             var r = OoxNamespaces.RelationshipsNamespace;
             string frame = wrap is null ? "" : $"""
                 <w:framePr w:w="{width}" w:hAnchor="margin" w:vAnchor="{verticalAnchor}" w:x="{offset}" w:y="{pageY}" w:wrap="{wrap}"/>
                 """;
+            string frameParagraph = Paragraph(frameLabel, frame + frameBorder);
+            if (stored)
+                frameParagraph = $"""<w:customXml w:element="frame">{frameParagraph}</w:customXml>""";
             const string footerType = """<Override PartName="/word/footer.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>""";
             using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
             {
@@ -1737,7 +1746,7 @@ internal static partial class DocxHeaderFooterTests
                     </w:body></w:document>
                     """,
                 ["word/footer.xml"] = $"""
-                    <w:ftr xmlns:w="{w}">{Paragraph(frameLabel, frame + frameBorder)}{Paragraph(footerLabel)}</w:ftr>
+                    <w:ftr xmlns:w="{w}">{frameParagraph}{Paragraph(footerLabel)}</w:ftr>
                     """
             });
             return renderer.RenderPagesAsync(DocxTests.ReadDocx(input, OoxPdfDocxMarkupMode.Final), null, default)
@@ -1774,14 +1783,19 @@ internal static partial class DocxHeaderFooterTests
             TestAssert.True(Math.Abs(placed[i].Ink.X - fallback[i].Ink.X - 120d) < .02d,
                 "The clear frame uses its authored margin-relative origin.");
         TestAssert.Equal(unpositioned.Content, colliding.Content);
+        TestAssert.Equal(clear.Content, Render(2400, stored: true).Content);
+        TestAssert.Equal(colliding.Content, Render(0, stored: true).Content);
 
-        PdfPage Render(int? offset)
+        PdfPage Render(int? offset, bool stored = false)
         {
             var w = OoxNamespaces.WordprocessingNamespace;
             var r = OoxNamespaces.RelationshipsNamespace;
             string frame = offset is >= 0 ? $"""
                 <w:framePr w:w="1700" w:hAnchor="margin" w:vAnchor="page" w:x="{offset}" w:y="240" w:wrap="around"/>
                 """ : "";
+            string frameParagraph = offset is null ? "" : Paragraph(frameLabel, frame);
+            if (stored)
+                frameParagraph = $"<w:sdt><w:sdtPr/><w:sdtContent>{frameParagraph}</w:sdtContent></w:sdt>";
             const string headerType = """<Override PartName="/word/header.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>""";
             using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
             {
@@ -1801,7 +1815,7 @@ internal static partial class DocxHeaderFooterTests
                     </w:body></w:document>
                     """,
                 ["word/header.xml"] = $$"""
-                    <w:hdr xmlns:w="{{w}}">{{(offset is null ? "" : Paragraph(frameLabel, frame))}}
+                    <w:hdr xmlns:w="{{w}}">{{frameParagraph}}
                       <w:tbl><w:tblPr><w:tblW w:w="1800" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
                         <w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid>
                         <w:tr><w:tc><w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr>{{Paragraph(tableLabel)}}</w:tc></w:tr>
