@@ -2911,7 +2911,7 @@ internal static class DocxGlyphlessAnchorTests
                 """;
             var diagnostics = new List<OoxPdfDiagnostic>();
             var pages = RenderFrameBody(body, 15840, resolver, mode, geometry, diagnosticSink: diagnostics.Add);
-            var positions = Regex.Matches(pages.Single().Content, @"(?m)^(\d+) [\d.]+ 144 24 re f$")
+            var positions = Regex.Matches(pages.Single().Content, @"(?m)^(\d+) [\d.]+ 144 24 re f\r?$")
                 .Select(match => match.Groups[1].Value).ToArray();
             TestAssert.True(positions.SequenceEqual(new[] { "422", "181" }),
                 "The aligned edge and the percentage position both account for the authored effect extent.");
