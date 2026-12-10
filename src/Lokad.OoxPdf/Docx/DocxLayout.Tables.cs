@@ -716,7 +716,7 @@ internal sealed partial class DocxLayoutEngine
             double remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
             bool keepGroupNeedsFreshFrame = false;
             if (useDeclaredKeepGroups && rowIndex > declaredKeepThroughRow && firstPageRows is null &&
-                frame.Context.CellWrapClearances is not { Count: > 0 } &&
+                !frame.Context.HasCellLineOrSquareWrap &&
                 row.FirstCellParagraph?.EffectiveProperties.KeepRules.KeepNext == true)
             {
                 double freshHeight = resolveStaticContinuationCapacity is null ? continuationContentHeight
@@ -735,7 +735,7 @@ internal sealed partial class DocxLayoutEngine
                 if (resolveWrapCursor is not null) cursorY = resolveWrapCursor(frame, cursorY, rowHeight);
                 remainingPageHeight = Math.Max(0d, cursorY - getFrameBottom());
             }
-            if (rowIndex == 0 && usePageEdges && textMeasurer is not null && frame.Context.CellWrapClearances is not { Count: > 0 })
+            if (rowIndex == 0 && usePageEdges && textMeasurer is not null && !frame.Context.HasCellLineOrSquareWrap)
                 firstPageRows = TryResolveTableFirstPageRows(table, frame, textMeasurer, remainingPageHeight, cancellationToken);
 
             if (rowIndex == table.Rows.Count - 1 && rowHeight > remainingPageHeight && hasFrameContent() &&
@@ -768,7 +768,7 @@ internal sealed partial class DocxLayoutEngine
             }
             while (true)
             {
-                if (placedRow is null && usePageEdges && frame.Context.CellWrapClearances is not { Count: > 0 } &&
+                if (placedRow is null && usePageEdges && !frame.Context.HasCellLineOrSquareWrap &&
                     previousRowPage is int previousPage && previousPage < getPageNumber().Physical && !hasPageContent())
                     placedRow = TryResolveTablePageOpeningRow(table, row, rowHeight, remainingPageHeight, paragraphSpacingScale);
                 if (placedRow is not null || !(rowHeight > remainingPageHeight)) break;
@@ -899,7 +899,7 @@ internal sealed partial class DocxLayoutEngine
             // The authored floor, including the row's border advance, must
             // fit the remaining body before any cell lines can be consumed.
             bool needsMoreRoom = resolveNoteFragments is null && !flowThroughLegacyKeepGroup &&
-                frame.Context.CellWrapClearances is not { Count: > 0 } &&
+                !frame.Context.HasCellLineOrSquareWrap &&
                 minimum > remainingHeight + .001d && minimum <= continuationContentHeight + .001d;
             // Keep the existing retry for an oversized row when a taller fresh
             // frame can admit its minimum before planning fragments.
@@ -2058,6 +2058,7 @@ internal sealed partial class DocxLayoutEngine
             table.LayoutValue,
             table.Revisions) { PageCount = pageCount, PageContentHeight = pageContentHeight, MathEquations = mathEquations, CancellationToken = cancellationToken,
                 SourceMeasurements = sourceMeasurements, CellWrapClearances = cellWrapClearances,
+                HasCellLineOrSquareWrap = cellWrapClearances?.Values.Any(clearance => clearance.MergedBox is null) == true,
                 ParentCellContentWidth = parentCellContentWidth, FitsNestedPictures = grid.FitsNestedPictures,
                 SeparatedBorder = separatedBorder, PlacesCellsRightToLeft = grid.PlacesCellsRightToLeft };
         var rowHeights = new double[table.Rows.Count];
@@ -2099,6 +2100,17 @@ internal sealed partial class DocxLayoutEngine
                     if (textMeasurer is not null && mergeSpans.TryGetValue(cell, out var span))
                     {
                         span.RequiredHeight = full;
+                        if (cellWrapClearances?.GetValueOrDefault(cell)?.MergedBox is { } box &&
+                            tableContext.SeparatedBorder is null)
+                        {
+                            var terminal = table.Rows[span.LastRow];
+                            // The positioned exclusion supplies the span floor. Only the
+                            // terminal row contributes the clearance below that exclusion.
+                            double boxContentHeight = box.Depth + ResolveTableRowBottomPadding(terminal, paragraphSpacingScale);
+                            double boxHeight = ResolveTableRowHeight(terminal, boxContentHeight,
+                                paragraphSpacingScale, span.LastRow == table.Rows.Count - 1);
+                            span.RequiredHeight = Math.Max(full, boxHeight);
+                        }
                         unexpanded = MeasureMergeCellMarkHeight(cell, rowTopPadding, paragraphSpacingScale, textMeasurer) ??
                             MeasureTableCellContentHeight(cell, cellWidths[columnIndex], textMeasurer,
                                 defaultTabStopPoints, rowTopPadding, rowPageNumber, pageCount, paragraphSpacingScale,

@@ -413,12 +413,36 @@ internal static partial class DocxHeaderFooterTests
             TestAssert.True(centeredOutsideCell.Y < drawingOnlyCentered.Y - 1d,
                 "The cell-owned fallback does not move a box outside that ownership rule.");
 
+            var merged = RenderMerged(12);
+            var greaterDistance = RenderMerged(18);
+            var mergedBox = ReadBoxBacking(merged);
+            TestAssert.Equal(mergedBox, ReadBoxBacking(greaterDistance));
+            var belowMerge = PortableRenderingTests.ReadPaintedSourceLabels(merged, ["BELOWMERGE"])[0];
+            var belowGreaterDistance = PortableRenderingTests.ReadPaintedSourceLabels(greaterDistance, ["BELOWMERGE"])[0];
+            TestAssert.True(belowMerge.All(glyph => glyph.Ink.Y + glyph.Ink.Height <= mergedBox.Y - 12d),
+                "The complete merged span reserves the fitted box and its bottom wrap distance before the next row.");
+            TestAssert.True(Math.Abs(belowMerge[0].Origin.Y - belowGreaterDistance[0].Origin.Y - 6d) < .002d,
+                "Only the following row moves when the bottom wrap distance increases.");
+            TestAssert.Equal(RenderMerged(12, inCell: false).Content, RenderMerged(18, inCell: false).Content);
+            TestAssert.Equal(RenderMerged(12, fixedTerminal: true).Content, RenderMerged(18, fixedTerminal: true).Content);
+            TestAssert.Equal(RenderMerged(590).Content, RenderMerged(596).Content);
+
+            PdfPage RenderMerged(int bottomDistance, bool inCell = true, bool fixedTerminal = false) =>
+                Render("spAutoFit", layoutInCell: inCell, anchorOnly: true, boxWidth: 120, boxText: "BOXCONTROL SECONDLINE",
+                    merged: true, bottomDistance: bottomDistance, fixedTerminal: fixedTerminal);
+
             PdfPage Render(string fit, string textWrap = "square", int horizontalOffset = 0,
                 bool layoutInCell = true, string horizontalReference = "column", bool anchorOnly = false,
-                string? cellAlignment = null, int boxWidth = 200, string boxText = "BOXCONTROL")
+                string? cellAlignment = null, int boxWidth = 200, string boxText = "BOXCONTROL",
+                bool merged = false, int bottomDistance = 0, bool fixedTerminal = false)
             {
                 string minimumHeight = cellAlignment is null ? "" : """<w:trPr><w:trHeight w:val="3200" w:hRule="atLeast"/></w:trPr>""";
                 string verticalAlignment = cellAlignment is null ? "" : $"<w:vAlign w:val=\"{cellAlignment}\"/>";
+                string terminalHeight = fixedTerminal ? """<w:trPr><w:trHeight w:val="400" w:hRule="exact"/></w:trPr>""" : "";
+                string mergedRows = merged ? $"""
+                    <w:tr>{terminalHeight}<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr>
+                    <w:tr><w:tc>{Paragraph("BELOWMERGE")}</w:tc></w:tr>
+                    """ : "";
                 using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
                 {
                     ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
@@ -432,10 +456,10 @@ internal static partial class DocxHeaderFooterTests
                               <w:tblGrid><w:gridCol w:w="8000"/></w:tblGrid>
                               <w:tr>{{minimumHeight}}<w:tc><w:tcPr><w:tcW w:w="8000" w:type="dxa"/>
                                 <w:tcMar><w:left w:w="320" w:type="dxa"/></w:tcMar>
-                                {{verticalAlignment}}
+                                {{verticalAlignment}}{{(merged ? """<w:vMerge w:val="restart"/>""" : "")}}
                               </w:tcPr>
                                 <w:p><w:r><w:drawing>
-                                  <wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1"
+                                  <wp:anchor distT="0" distB="{{bottomDistance * 12700}}" distL="0" distR="0" simplePos="0" relativeHeight="1"
                                       behindDoc="0" locked="0" layoutInCell="{{(layoutInCell ? 1 : 0)}}" allowOverlap="1">
                                     <wp:simplePos x="0" y="0"/>
                                     <wp:positionH relativeFrom="{{horizontalReference}}"><wp:posOffset>{{horizontalOffset * 12700}}</wp:posOffset></wp:positionH>
@@ -455,6 +479,7 @@ internal static partial class DocxHeaderFooterTests
                                 </w:drawing>{{(anchorOnly ? "" : "<w:t>ANCHORLABEL</w:t>")}}</w:r></w:p>
                                 {{(anchorOnly ? "" : Paragraph("UPPERLABEL") + Paragraph("MIDDLELABEL") + Paragraph("LOWERLABEL"))}}
                               </w:tc></w:tr>
+                              {{mergedRows}}
                             </w:tbl>
                             {{Paragraph("AFTERTABLE")}}
                             <w:sectPr><w:pgSz w:w="12240" w:h="15840"/>

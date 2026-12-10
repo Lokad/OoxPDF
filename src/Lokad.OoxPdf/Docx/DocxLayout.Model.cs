@@ -439,6 +439,7 @@ internal sealed record DocxTableLayoutContext(
     public IReadOnlyDictionary<DocxTableCell, double> AdmittedMergeSpanHeights { get; init; } =
         new Dictionary<DocxTableCell, double>(ReferenceEqualityComparer.Instance);
     public IReadOnlyDictionary<DocxTableCell, DocxCellWrapClearance>? CellWrapClearances { get; init; }
+    public bool HasCellLineOrSquareWrap { get; init; }
     public DocxSeparatedTableBorder? SeparatedBorder { get; init; }
 }
 

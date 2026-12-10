@@ -752,13 +752,16 @@ internal sealed partial class DocxRenderer
                 if (clearances is not null &&
                     !CellWrapsMatchPlacedDrawings(first.FloatingDrawings, displaced.FloatingDrawings, clearances, cancellationToken))
                 {
-                    if (clearances.Values.All(plan => plan.SquareRectangle is not { CrossesPhysicalPage: true })) return null;
-                    // A rejected page-crossing frame cannot revoke other
-                    // independently admitted cell or paragraph wraps.
+                    // A rejected page-crossing frame or merged reserve cannot
+                    // revoke independently admitted cell or paragraph wraps.
+                    if (clearances.Values.All(KeepsExistingPlacement)) return null;
                     var fitting = new Dictionary<DocxTableCell, DocxCellWrapClearance>(
-                        clearances.Where(entry => entry.Value.SquareRectangle is not { CrossesPhysicalPage: true }),
+                        clearances.Where(entry => KeepsExistingPlacement(entry.Value)),
                         ReferenceEqualityComparer.Instance);
                     return TryWrap(reference, bands, drawings, fitting, wrapScope, canReflowLegacyAnchors, paragraphWraps, canConfirmVmlTextBox);
+
+                    static bool KeepsExistingPlacement(DocxCellWrapClearance plan) =>
+                        plan.MergedBox is null && plan.SquareRectangle is not { CrossesPhysicalPage: true };
                 }
                 DocxLayout wrapped = displaced;
                 if (bands is not null)
@@ -1147,7 +1150,7 @@ internal sealed partial class DocxRenderer
         // Preserve the existing wrap retry when body or cell bands already
         // participate. A rule is admitted only by a separately verified retry.
         if (bodyRules is not null && affectedDrawings.Count == 0 &&
-            !drawings.Any(drawing => drawing.CellWrapClearance is not null))
+            !drawings.Any(drawing => drawing.CellWrapClearance is { MergedBox: null }))
         {
             var ruleLines = new BodyWrapLineIndex();
             foreach (int index in bodyRules)

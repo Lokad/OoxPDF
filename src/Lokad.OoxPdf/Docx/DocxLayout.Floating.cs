@@ -567,7 +567,7 @@ internal sealed partial class DocxLayoutEngine
             var applied = cellAnchor?.Cell.WrapClearance;
             DocxCellWrapPicture picture = default;
             double cellWrapTranslation = 0d;
-            if (applied is { SquareRectangle: null })
+            if (applied is { SquareRectangle: null, MergedBox: null })
             {
                 // Keep the frame used by the cell's exclusion. The row can
                 // move, so undo each source line's clearance in the final row.
@@ -1621,7 +1621,7 @@ internal sealed partial class DocxLayoutEngine
             }
         }
         DocxWrapExclusionFrame? wrapExclusion = CreateWrapExclusionFrame();
-        return new DocxFloatingDrawingLayout(
+        var layout = new DocxFloatingDrawingLayout(
             drawing,
             pageStartIndex,
             pageEndIndex,
@@ -1651,6 +1651,9 @@ internal sealed partial class DocxLayoutEngine
             wrapExclusion?.Height,
             story,
             textBoxLayout) { AnchorTextLine = sourceBlock?.AnchorTextLine, SourcePositionLine = textFrame?.Line };
+        return shrinkCellBox && bodyCellAnchor is { Cell.Cell.IsVerticalMergeRestart: true } owner && anchorPage is not null
+            ? layout with { CellWrapClearance = ResolveMergedCellBoxWrap(layout, owner, anchorPage, paragraphSpacingScale, cancellationToken) }
+            : layout;
 
         DocxRelatedStoryLayout? CreateFloatingTextBoxLayout(DocxPageNumber? pageNumber, double? frameWidth)
         {

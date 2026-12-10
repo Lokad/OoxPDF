@@ -11,12 +11,19 @@ internal sealed record DocxCellSquareWrapRectangle(DocxFloatingDrawing Drawing, 
     public bool IsRightAligned => Drawing.EffectiveHorizontalAlignValue == "right";
 }
 
+internal sealed record DocxMergedCellBoxWrap(DocxFloatingDrawing Drawing, int PageIndex, int? ColumnIndex,
+    double Left, double Top, double Width, double Height)
+{
+    public double Depth => Height - Top;
+}
+
 internal sealed record DocxCellWrapClearance(DocxTableCell Cell,
     IReadOnlyList<DocxTextLineLayout> Lines, int ImageCount, double[] LineOffsets, bool FromFragmentedRow,
     IReadOnlyDictionary<DocxFloatingDrawing, DocxCellWrapPicture> Pictures)
 {
     public double Amount => LineOffsets.Length == 0 ? 0d : LineOffsets[^1];
     public DocxCellSquareWrapRectangle? SquareRectangle { get; init; }
+    public DocxMergedCellBoxWrap? MergedBox { get; init; }
 
     public static bool MatchesSourceLine(DocxTextLineLayout source, DocxTextLineLayout line) =>
         ReferenceEquals(line.SourceParagraph, source.SourceParagraph) && line.Text == source.Text &&
@@ -27,6 +34,71 @@ internal sealed partial class DocxLayoutEngine
 {
     private readonly record struct CellWrapCandidate(int DrawingIndex, DocxFloatingDrawing Drawing,
         DocxDrawingTextFrame Frame, DocxVerticalWrapBand Band, DocxMeasuredCellAnchor Anchor);
+
+    private static DocxCellWrapClearance? ResolveMergedCellBoxWrap(DocxFloatingDrawingLayout placed,
+        DocxMeasuredCellAnchor owner, DocxLayoutPage page, double scale, CancellationToken token)
+    {
+        if (scale != 1d || owner.Row is not { Story: null, FragmentCount: 1, IsHeader: false, RevisionCount: 0,
+                Table: { SourceBlockIndex: >= 0, SeparatedBorder: null } table } ||
+            !table.AdmittedMergeSpanHeights.TryGetValue(owner.Cell.Cell, out double spanHeight) ||
+            Math.Abs(spanHeight - owner.Cell.Height) > .001d ||
+            owner.Cell is not { VisualOwnership: DocxTableCellVisualOwnership.OwnCell, DrawingAnchors.Count: 1,
+                Cell: { IsVerticalMergeRestart: true, VerticalAlignment: DocxTableCellVerticalAlignment.Top, NoWrap: false } } ||
+            placed.Drawing is not { Revisions.Count: 0, SimplePositionPoints: null,
+                EffectiveVerticalRelativeFromValue: "paragraph", VerticalOffsetFraction: null } ||
+            placed is not { VerticalPlacementSource: DocxAnchorPlacementSource.Offset,
+                PlacedX: >= 0d and double left, PlacedTop: double top, ExtentWidthPoints: > 0d and double width,
+                WrapExclusionTop: double exclusionTop, WrapExclusionHeight: > 0d and double exclusionHeight })
+            return null;
+
+        double cellTop = owner.Cell.Y + owner.Cell.Height;
+        double depth = cellTop - (exclusionTop - exclusionHeight);
+        if (!double.IsFinite(depth) || depth <= 0d || depth >= table.PageContentHeight ||
+            top > cellTop + .001d || top > page.Height || owner.Cell.Y < page.MarginBottom - .001d || left + width > page.Width ||
+            left + width <= owner.Cell.X || left + width > owner.Cell.X + owner.Cell.Width + .001d)
+            return null;
+
+        if (!HasCompletePlacedMergeSpan(owner, page, token)) return null;
+
+        var applied = owner.Cell.WrapClearance;
+        var frame = new DocxMergedCellBoxWrap(placed.Drawing, owner.Bounds.FirstPageIndex,
+            owner.Bounds.FirstColumnIndex, left - owner.Cell.X, exclusionTop - cellTop, width, exclusionHeight);
+        if (applied is null)
+            return new(owner.Cell.Cell, [], 0, [], false, new Dictionary<DocxFloatingDrawing, DocxCellWrapPicture>())
+                { MergedBox = frame };
+
+        return applied.MergedBox is { } original && ReferenceEquals(original.Drawing, placed.Drawing) &&
+            frame.PageIndex == original.PageIndex && frame.ColumnIndex == original.ColumnIndex &&
+            Math.Abs(frame.Left - original.Left) <= .001d && Math.Abs(frame.Top - original.Top) <= .001d &&
+            Math.Abs(frame.Width - original.Width) <= .001d && Math.Abs(frame.Height - original.Height) <= .001d &&
+            depth <= owner.Cell.Height + .001d ? applied : null;
+    }
+
+    private static bool HasCompletePlacedMergeSpan(DocxMeasuredCellAnchor owner, DocxLayoutPage page, CancellationToken token)
+    {
+        // The restart's nominal height is computed before later rows clear
+        // body wrap bands. Verify the actual continuation and its bottom edge.
+        int nextRow = owner.Row.RowIndex + 1;
+        double previousBottom = owner.Row.Y;
+        foreach (var item in page.Items)
+        {
+            token.ThrowIfCancellationRequested();
+            if (item is not DocxTableRowLayout row || !ReferenceEquals(row.Table, owner.Row.Table) || row.RowIndex < nextRow)
+                continue;
+            if (row.RowIndex != nextRow || row.FragmentCount != 1 ||
+                Math.Abs(row.Y + row.Height - previousBottom) > .001d ||
+                ResolveItemColumnIndex(page, row) != owner.Bounds.FirstColumnIndex)
+                return false;
+
+            if (Math.Abs(row.Y - owner.Cell.Y) <= .001d)
+                return row.Cells.Any(cell => cell.VerticalMergeOwner is { EndsAtRowBottom: true } merge &&
+                    ReferenceEquals(merge.Cell, owner.Cell.Cell));
+
+            previousBottom = row.Y;
+            nextRow++;
+        }
+        return false;
+    }
 
     private static DocxCellWrapClearance? MeasureCellSquareWrap(DocxFloatingDrawingLayout placed,
         DocxMeasuredCellAnchor owner, DocxLayoutPage page, double scale, IDocxTextMeasurer? textMeasurer,
@@ -408,10 +480,11 @@ internal sealed partial class DocxLayoutEngine
         double cellTop, ref DocxPlacedCellBookmarks? hiddenMarkBookmarks)
     {
         // Only a plan normalized from fragment owners establishes clearance across page breaks.
-        if (context.CellWrapClearances?.GetValueOrDefault(cell) is { SquareRectangle: not null } square)
-            return fragmented ? null : square;
-        if (context.CellWrapClearances?.GetValueOrDefault(cell) is not { } clearance ||
-            fragmented && !clearance.FromFragmentedRow ||
+        if (context.CellWrapClearances?.GetValueOrDefault(cell) is not { } clearance) return null;
+        if (clearance.SquareRectangle is not null) return fragmented ? null : clearance;
+        if (clearance.MergedBox is not null)
+            return !fragmented && context.AdmittedMergeSpanHeights.ContainsKey(cell) ? clearance : null;
+        if (fragmented && !clearance.FromFragmentedRow ||
             !TryApplyCellWrap(clearance, ref lines, ref images, ref anchors, cellTop, ref hiddenMarkBookmarks, context.CancellationToken))
             return null;
         usedHeight += clearance.Amount;

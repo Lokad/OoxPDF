@@ -44,7 +44,7 @@ internal sealed partial class DocxRenderer
             if (item is not DocxTableRowLayout row) continue;
             foreach (var cell in row.Cells)
             {
-                if (cell.WrapClearance is not { SquareRectangle: null } clearance)
+                if (cell.WrapClearance is not { LineOffsets.Length: > 0 } clearance)
                 {
                     foreach (var cellLine in EnumerateTableCellTextLines(cell)) Include(cellLine, 0d);
                     continue;
