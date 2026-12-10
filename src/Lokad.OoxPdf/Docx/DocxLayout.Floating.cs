@@ -1599,7 +1599,7 @@ internal sealed partial class DocxLayoutEngine
         bool shrinkCellBox = isSquareCellShapeAutoFit && drawing.TextBoxBackingFill is { Alpha: 1d } &&
             drawing.TextBoxBodyElements is [DocxParagraphElement { Paragraph: {
                 Images.Count: 0, InlineTextBoxes.Count: 0, Equations.Count: 0, DrawingOwners.Count: 0 } }] &&
-            textBoxLayout is { TextLines.Count: 1, HasResolvedCounterInputs: true };
+            textBoxLayout is { TextLines.Count: > 0, HasResolvedCounterInputs: true };
         if (drawing.UsesTextBoxShapeAutoFit && (drawing.WrapKind == DocxFloatingWrapKind.None || shrinkCellBox) &&
             placedX.HasValue && placedTop.HasValue && extentHeight is { } savedHeight && savedHeight > 0d &&
             textBoxLayout is { ContentHeight: > 0d } box &&

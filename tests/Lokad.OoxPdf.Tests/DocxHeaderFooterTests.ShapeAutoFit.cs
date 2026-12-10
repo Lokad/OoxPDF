@@ -382,6 +382,22 @@ internal static partial class DocxHeaderFooterTests
                     ink.Y > fixedFill.Y && ink.Y + ink.Height < fittedFill.Y,
                     "The resized opaque backing clears the glyph ink that the fixed backing covers.");
             }
+
+            var wrappedBox = Render("spAutoFit", boxWidth: 120, boxText: "BOXCONTROL SECONDLINE");
+            var wrappedFixed = Render("noAutofit", horizontalOffset: 122, horizontalReference: "page",
+                boxWidth: 120, boxText: "BOXCONTROL SECONDLINE");
+            PdfRectangle wrappedFill = ReadBoxBacking(wrappedBox);
+            PdfRectangle wrappedFixedFill = ReadBoxBacking(wrappedFixed);
+            TestAssert.Equal(fittedFill.Height + 20d, wrappedFill.Height);
+            TestAssert.Equal(wrappedFixedFill.X, wrappedFill.X);
+            TestAssert.Equal(wrappedFixedFill.Width, wrappedFill.Width);
+            TestAssert.True(Math.Abs(wrappedFixedFill.Y + wrappedFixedFill.Height - wrappedFill.Y - wrappedFill.Height) < .002d,
+                "The wrapped box keeps the fixed-height box's top edge.");
+            var wrappedLabels = PortableRenderingTests.ReadPaintedSourceLabels(wrappedBox, ["BOXCONTROL", "SECONDLINE", "LOWERLABEL"]);
+            TestAssert.True(wrappedLabels[0][0].Ink.Y > wrappedLabels[1][0].Ink.Y &&
+                wrappedLabels[1].All(glyph => glyph.Ink.Y > wrappedFill.Y) &&
+                wrappedLabels[2].All(glyph => glyph.Ink.Y + glyph.Ink.Height < wrappedFill.Y),
+                "Both wrapped lines fit the backing and the lower cell label remains clear.");
             TestAssert.Equal(Render("noAutofit", textWrap: "none").Content,
                 Render("spAutoFit", textWrap: "none").Content);
 
@@ -399,7 +415,7 @@ internal static partial class DocxHeaderFooterTests
 
             PdfPage Render(string fit, string textWrap = "square", int horizontalOffset = 0,
                 bool layoutInCell = true, string horizontalReference = "column", bool anchorOnly = false,
-                string? cellAlignment = null)
+                string? cellAlignment = null, int boxWidth = 200, string boxText = "BOXCONTROL")
             {
                 string minimumHeight = cellAlignment is null ? "" : """<w:trPr><w:trHeight w:val="3200" w:hRule="atLeast"/></w:trPr>""";
                 string verticalAlignment = cellAlignment is null ? "" : $"<w:vAlign w:val=\"{cellAlignment}\"/>";
@@ -424,15 +440,15 @@ internal static partial class DocxHeaderFooterTests
                                     <wp:simplePos x="0" y="0"/>
                                     <wp:positionH relativeFrom="{{horizontalReference}}"><wp:posOffset>{{horizontalOffset * 12700}}</wp:posOffset></wp:positionH>
                                     <wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>
-                                    <wp:extent cx="2540000" cy="1397000"/><wp:wrapSquare wrapText="bothSides"/>
+                                    <wp:extent cx="{{boxWidth * 12700}}" cy="1397000"/><wp:wrapSquare wrapText="bothSides"/>
                                     <wp:docPr id="1" name="Square cell box"/>
                                     <a:graphic><a:graphicData uri="{{WordprocessingShapeNamespace}}"><wps:wsp>
                                       <wps:cNvSpPr txBox="1"/><wps:spPr>
-                                        <a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="1397000"/></a:xfrm>
+                                        <a:xfrm><a:off x="0" y="0"/><a:ext cx="{{boxWidth * 12700}}" cy="1397000"/></a:xfrm>
                                         <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
                                         <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:noFill/></a:ln>
                                       </wps:spPr>
-                                      <wps:txbx><w:txbxContent>{{Paragraph("BOXCONTROL")}}</w:txbxContent></wps:txbx>
+                                      <wps:txbx><w:txbxContent>{{Paragraph(boxText)}}</w:txbxContent></wps:txbx>
                                       <wps:bodyPr wrap="{{textWrap}}" lIns="63500" tIns="38100" rIns="63500" bIns="38100"><a:{{fit}}/></wps:bodyPr>
                                     </wps:wsp></a:graphicData></a:graphic>
                                   </wp:anchor>
