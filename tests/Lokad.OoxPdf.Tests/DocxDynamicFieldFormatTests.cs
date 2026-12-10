@@ -48,6 +48,55 @@ internal static class DocxDynamicFieldFormatTests
         CheckGlyphs(null, compareWord: true);
     }
 
+    public static void DocxLegacyPageNumberBlockKeepsInlineOrderAndDecimalFormat()
+    {
+        const string w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const string r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes.Replace("</Types>",
+                    """<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>""",
+                    StringComparison.Ordinal),
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = $$"""
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="rIdFooter" Type="{{r}}/footer" Target="footer1.xml"/>
+                    </Relationships>
+                    """,
+                ["word/document.xml"] = $$"""
+                    <w:document xmlns:w="{{w}}" xmlns:r="{{r}}"><w:body>
+                      <w:p><w:r><w:t>First</w:t></w:r></w:p>
+                      <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Second</w:t></w:r></w:p>
+                      <w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/>
+                        <w:pgNumType w:start="7" w:fmt="upperRoman"/>
+                      </w:sectPr>
+                    </w:body></w:document>
+                    """,
+                ["word/footer1.xml"] = $$"""
+                    <w:ftr xmlns:w="{{w}}"><w:p>
+                      <w:r><w:t xml:space="preserve">Number </w:t><w:pgNum/><w:t xml:space="preserve"> / </w:t></w:r>
+                      <w:fldSimple w:instr="PAGE"><w:r><w:t>stale</w:t></w:r></w:fldSimple>
+                    </w:p></w:ftr>
+                    """
+            });
+            var doc = DocxTests.ReadDocx(input, mode);
+            var footer = doc.FooterParagraphs.Single();
+            var legacy = footer.FieldReferences.Single(field => field.SourceKind == DocxFieldSourceKind.PageNumberBlock);
+            TestAssert.Equal(DocxCounterFormat.Decimal, footer.Runs[legacy.TextRunIndex].CounterFormat);
+            TestAssert.True(legacy.UsesPlaceholder && !legacy.HasCachedResult,
+                "The run child carries the source position of an evaluated page counter.");
+            var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+            var pages = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry)
+                .RenderPagesAsync(doc, null, default).ToBlockingEnumerable().ToArray();
+            TestAssert.Equal(2, pages.Length);
+            TestAssert.Contains("Number 7 / VII", string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[0]).Select(show => show.Text)));
+            TestAssert.Contains("Number 8 / VIII", string.Concat(DocxCommentsTests.ReadEmbeddedGlyphTextShows(pages[1]).Select(show => show.Text)));
+        }
+    }
+
     public static void DocxDynamicFieldRomanSwitchesUpdateFooterTableCounters()
     {
         const OoxPdfDocxMarkupMode mode = OoxPdfDocxMarkupMode.Final;

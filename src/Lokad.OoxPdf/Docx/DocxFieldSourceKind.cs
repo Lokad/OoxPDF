@@ -2,12 +2,12 @@ namespace Lokad.OoxPdf.Docx;
 
 /// <summary>
 /// Provenance of a DOCX field reference: which field syntax produced it.
-/// Closed set — simple fields carry an instr attribute while complex fields use
-/// separate instruction/result runs, so downstream counters compare enum members
-/// instead of raw strings.
+/// Simple fields carry an instruction attribute. Complex fields use separate
+/// instruction and result runs. A legacy page number block is a single run child.
 /// </summary>
 internal enum DocxFieldSourceKind
 {
     Simple,
-    ComplexInstruction
+    ComplexInstruction,
+    PageNumberBlock
 }

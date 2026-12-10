@@ -1203,7 +1203,7 @@ internal sealed partial class DocxReader
             // source position, even when they share one formatted run.
             if (run.Elements().Any(child => IsInlineReferenceElement(child) || child.Annotation<AutomaticNoteStoryMarker>() is not null ||
                     child.Name == WordprocessingNamespace + "drawing" || child.Name == WordprocessingNamespace + "pict" ||
-                    child.Name == WordprocessingNamespace + "sym"))
+                    child.Name == WordprocessingNamespace + "sym" || child.Name == WordprocessingNamespace + "pgNum"))
             {
                 runDrawings = AddOrderedRunContent(run, currentSourceRunIndex, resolvedRun, runStyleResolution, revision, effectiveRevisions,
                     runDrawings);
@@ -1439,7 +1439,7 @@ internal sealed partial class DocxReader
 
         void AddParagraphDisplayText(string text, int currentSourceRunIndex, int sourceTextOffset, DocxResolvedRunProperties resolvedRun,
             DocxRunStyleResolution runStyleResolution, DocxRevisionInfo? revision, IReadOnlyList<DocxRevisionInfo> effectiveRevisions,
-            bool sourceHasClearBreak = false)
+            bool sourceHasClearBreak = false, bool pageNumberBlock = false)
         {
             if (text.Length == 0)
             {
@@ -1479,7 +1479,20 @@ internal sealed partial class DocxReader
                     CharacterSpacingPoints = (resolvedRun.CharacterSpacingPoints ?? 0d) + characterMetrics.TrackingPoints
                 };
             }
-            AddResolvedTextRuns(runs, displayText, resolvedRun, runStyleResolution, currentSourceRunIndex, sourceTextOffset, revision, effectiveRevisions);
+            if (pageNumberBlock)
+            {
+                runs.Add(CreateResolvedTextRun(displayText, resolvedRun, runStyleResolution, complexScript: false,
+                    currentSourceRunIndex, sourceTextOffset, revision, effectiveRevisions, DocxFieldKind.Page)
+                    with { CounterFormat = DocxCounterFormat.Decimal });
+                fieldReferences.Add(new DocxFieldReference(DocxFieldKind.Page, DocxFieldSourceKind.PageNumberBlock,
+                    null, text, currentSourceRunIndex, runsBefore, 1, displayText.Length)
+                {
+                    UsesPlaceholder = true,
+                    NestingDepth = complexFieldStack.Count
+                });
+            }
+            else
+                AddResolvedTextRuns(runs, displayText, resolvedRun, runStyleResolution, currentSourceRunIndex, sourceTextOffset, revision, effectiveRevisions);
             int addedRuns = runs.Count - runsBefore;
             if (sourceHasClearBreak && addedRuns != 0 && resolvedRun.Hidden != true)
                 hasClearTextWrappingBreak = true;
@@ -1546,7 +1559,9 @@ internal sealed partial class DocxReader
                 atLeadingSource &= child.Name == WordprocessingNamespace + "rPr";
                 bool isInstructionText = IsFieldInstructionText(child);
                 // Outside a complex field's code region, instruction text follows the ordinary text rules.
-                string childText = ReadRunTextChild(child, cancellationToken, includeInstructionText: field is not { InResult: false });
+                bool pageNumberBlock = child.Name == WordprocessingNamespace + "pgNum";
+                string childText = pageNumberBlock && field is { InResult: false } ? string.Empty :
+                    ReadRunTextChild(child, cancellationToken, includeInstructionText: field is not { InResult: false });
                 if (child.Name == WordprocessingNamespace + "fldChar")
                 {
                     var position = field?.PendingPlaceholder is { SourceRunIndex: < 0 }
@@ -1595,7 +1610,8 @@ internal sealed partial class DocxReader
                             runStyleResolution,
                             revision,
                             revisions,
-                            sourceHasClearBreak: IsClearTextWrappingBreak(child));
+                            sourceHasClearBreak: IsClearTextWrappingBreak(child),
+                            pageNumberBlock: pageNumberBlock);
                         RetainAutomaticNoteStoryMarker(child, markerRunsBefore);
                     }
                 }
@@ -2950,6 +2966,9 @@ internal sealed partial class DocxReader
 
     private static string ReadRunTextChild(XElement child, CancellationToken token, bool includeInstructionText = false)
     {
+        if (child.Name == WordprocessingNamespace + "pgNum")
+            return DocxFieldText.Placeholder(DocxFieldKind.Page)!;
+
         if (child.Name == WordprocessingNamespace + "sym")
         {
             TryReadSymbol(child, out _, out char character);
