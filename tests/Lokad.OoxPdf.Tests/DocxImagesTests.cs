@@ -599,6 +599,66 @@ internal static class DocxImagesTests
             </w:pict></w:r></w:p>
             """, [32, 64, 96, 128, 160, 192], "72 0 0 36 72 684");
 
+    public static void DocxStandaloneVmlHorizontalRulesPaintInTheirParagraphSlots()
+    {
+        foreach (var mode in new[] { OoxPdfDocxMarkupMode.Final, OoxPdfDocxMarkupMode.AllMarkup })
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage page = Render(Rule("width:0;height:1.5pt"), Rule("width:300pt;height:.05pt"), diagnostics);
+            TestAssert.Equal(0, diagnostics.Count(diagnostic => diagnostic.Id == "DOCX_UNSUPPORTED_VML"));
+            TestAssert.True(Regex.IsMatch(page.Content, @"(?m)^72 [\d.]+ 468 1\.5 re f\r?$") &&
+                Regex.IsMatch(page.Content, @"(?m)^156 [\d.]+ 300 0\.75 re f\r?$"),
+                "Both VML rules paint at their centered widths and keep a visible thickness.");
+            TestAssert.Equal(0, page.Images.Count);
+
+            var unsupported = new List<OoxPdfDiagnostic>();
+            PdfPage control = Render(Rule("position:absolute;width:0;height:1.5pt"),
+                Rule("width:300pt;height:.05pt", extraRun: "<w:r><w:t>Mixed content</w:t></w:r>"), unsupported);
+            TestAssert.Equal("DOCX_UNSUPPORTED_VML", unsupported.Single().Id);
+            TestAssert.True(!control.Content.Contains("468 1.5 re", StringComparison.Ordinal) &&
+                !control.Content.Contains("300 0.75 re", StringComparison.Ordinal),
+                "Positioned and mixed-content VML rectangles keep the existing fallback.");
+
+            PdfPage empty = Render("<w:p/>", "<w:p/>", []);
+            PdfPage hidden = Render(Rule("width:0;height:1.5pt", runProperties: "<w:rPr><w:vanish/></w:rPr>"),
+                "<w:p/>", []);
+            TestAssert.True(!hidden.Content.Contains("468 1.5 re", StringComparison.Ordinal), "Hidden run rules remain invisible.");
+            var originals = PortableRenderingTests.ReadPaintedSourceLabels(empty, ["Above", "Between", "Below"]);
+            var withRules = PortableRenderingTests.ReadPaintedSourceLabels(page, ["Above", "Between", "Below"]);
+            for (int i = 0; i < originals.Count; i++)
+                TestAssert.True(originals[i].SequenceEqual(withRules[i]), "The rules leave surrounding glyph placement unchanged.");
+
+            PdfPage Render(string first, string second, List<OoxPdfDiagnostic> messages)
+            {
+                using var input = TestFixtures.CreateZipPackage(new Dictionary<string, string>
+                {
+                    ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                    ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                    ["word/document.xml"] = $$"""
+                        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                          xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+                          <w:body>
+                            <w:p><w:r><w:t>Above</w:t></w:r></w:p>{{first}}
+                            <w:p><w:r><w:t>Between</w:t></w:r></w:p>{{second}}
+                            <w:p><w:r><w:t>Below</w:t></w:r></w:p>
+                          </w:body>
+                        </w:document>
+                        """
+                });
+                var document = new DocxReader().Read(OoxPackage.Open(input, default), messages.Add, default, mode);
+                var geometry = mode == OoxPdfDocxMarkupMode.Final ? OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout :
+                    OoxPdfDocxMarkupGeometryMode.WordCompatibleAllMarkup;
+                var renderer = new DocxRenderer(new PortableRenderingTests.PinnedResolver(), mode, geometry);
+                return renderer.RenderPagesAsync(document, messages.Add, default).ToBlockingEnumerable().Single();
+            }
+        }
+
+        static string Rule(string style, string extraRun = "", string runProperties = "") => $$"""
+            <w:p><w:r>{{runProperties}}<w:pict><v:rect style="{{style}}" o:hr="t" o:hrstd="t" o:hralign="center"
+              fillcolor="#a0a0a0" stroked="f"/></w:pict></w:r>{{extraRun}}</w:p>
+            """;
+    }
+
     public static void DocxVmlCropUsesTheSharedPictureViewport()
     {
         PdfPage uncropped = Render("");

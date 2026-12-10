@@ -58,6 +58,7 @@ internal sealed partial class DocxReader
         var runs = new List<DocxTextRun>();
         List<DocxNonRenderingRunOwner>? nonRenderingRunOwners = null;
         DocxTextRun? unmarkedListTextStyle = null;
+        DocxHorizontalRule? horizontalRule = null;
         var images = new List<DocxInlineImage>();
         var equations = new List<DocxEquation>();
         List<DocxInlineItem>? inlineItems = leadingBookmarks is null ? null : [];
@@ -505,6 +506,7 @@ internal sealed partial class DocxReader
         {
             SpacingMode = spacingMode,
             Shading = resolvedParagraph.Shading,
+            HorizontalRule = horizontalRule,
             HasParagraphBorders = resolvedParagraph.BorderDeclarations != 0,
             TextBoxTopBorder = borderOwner == WordprocessingNamespace + "txbxContent"
                 ? ReadIsolatedParagraphEdge(paragraphProperties, "top", styles.RunThemeColors) : null,
@@ -1311,9 +1313,14 @@ internal sealed partial class DocxReader
             Action<XElement>? recordPictureSource = null, Action? reportRectangleEffect = null)
         {
             if (properties.Hidden != true)
+            {
+                if (horizontalRule is null &&
+                    run.Element(WordprocessingNamespace + "pict")?.Element(VmlNamespace + "rect") is { } shape)
+                    horizontalRule = ReadVmlHorizontalRuleShape(shape, cancellationToken);
                 return ReadInlineDrawings(run, styles, numbering, documentSettings, package, relationships,
                     markupMode, revision, cancellationToken, index, properties.BaselinePositionPoints.GetValueOrDefault(),
                     recordPictureSource, reportRectangleEffect);
+            }
             foreach (var inline in EnumerateRunOwnedDrawings(run, WordprocessingDrawingNamespace + "inline", cancellationToken))
                 hiddenDrawingEquationSourceCount += InspectEquationSources(inline, markupMode, cancellationToken).Count;
             foreach (var textBox in EnumerateRunOwnedDrawings(run, VmlNamespace + "textbox", cancellationToken))

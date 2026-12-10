@@ -31,6 +31,13 @@ internal sealed partial class DocxRenderer
             token.ThrowIfCancellationRequested();
             if (item is DocxTextLineLayout { SourceParagraph: { } source } text)
             {
+                if (text.HorizontalRuleFrame is { } rule && source.HorizontalRule is { Color: var color })
+                {
+                    graphics.SetFillRgb(color.Red, color.Green, color.Blue);
+                    graphics.FillRectangle(text.X + rule.OffsetX + ResolveTextEmissionXOffset(markupContext),
+                        text.BaselineY + rule.BaselineInset - rule.Height - ResolveTextEmissionBaselineOffset(markupContext),
+                        rule.Width, rule.Height);
+                }
                 if ((source.BottomBorder ?? source.UniformHorizontalBorders) is { } border)
                 {
                     if (border.EnclosesGroup && text.ParagraphBoxBorderFrame is { } member)

@@ -79,6 +79,15 @@ internal sealed partial class DocxLayoutEngine
             lineTopFromBaseline + border.SpacePoints + height, height, 1d);
     }
 
+    private static DocxParagraphPaintFrame CreateParagraphHorizontalRuleFrame(DocxHorizontalRule rule,
+        double frameX, double frameWidth, double lineX, double lineHeight, double scale)
+    {
+        double width = rule.Width == 0d ? frameWidth : Math.Min(rule.Width * scale, frameWidth);
+        // A horizontal rule remains visible at its standard one-pixel minimum.
+        double height = Math.Min(Math.Max(rule.Height, .75d) * scale, lineHeight);
+        return new(frameX - lineX + (frameWidth - width) / 2d, height / 2d, width, height);
+    }
+
     private static DocxParagraphPaintFrame CreateParagraphBottomBorderFrame(DocxParagraph paragraph,
         DocxParagraphBorder border, double frameX, double frameWidth, double lineX, double lineBottomFromBaseline) =>
         CreateParagraphPaintFrame(paragraph, frameX, frameWidth, lineX,

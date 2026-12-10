@@ -4755,6 +4755,10 @@ internal sealed partial class DocxLayoutEngine
                             firstLine && lastLine && followingFragments.Count == 0
                                 ? ResolveBlankTabLeaders(paragraph, line, availableWidth, paragraphTabs, defaultParagraphTab, cancellationToken) : [],
                         WrapGapOffsetsX = followingFragments.Count == 0 ? [] : lineFrame.MeasureGapOffsets(lineShape.X),
+                        HorizontalRuleFrame = firstLine && paragraph.HorizontalRule is { } rule && lineFrame.Width > 0d
+                            ? CreateParagraphHorizontalRuleFrame(rule, lineFrame.X, lineFrame.Width, lineShape.X,
+                                lineAdvance, paragraphSpacingScale)
+                            : null,
                         ParagraphTopBorderFrame = !startsBorderGroup || groupedBorder is null ? null :
                             CreateParagraphTopBorderFrame(paragraph, groupedBorder, lineFrame.X, lineFrame.Width, lineShape.X, baselineOffset),
                         ParagraphBottomBorderFrame = bottomBorder is null ? null : CreateParagraphBottomBorderFrame(

@@ -6,6 +6,8 @@ namespace Lokad.OoxPdf.Docx;
 
 internal sealed record DocxHeaderMarginTab(string PartName, int RunIndex, string Alignment);
 
+internal readonly record struct DocxHorizontalRule(double Width, double Height, RgbColor Color);
+
 internal readonly record struct DocxStaticPageFrame(
     double MarginOffsetX, double VerticalOffsetY, double Width, DocxFloatingWrapKind WrapKind,
     bool IsMarginRelative = false);
@@ -33,6 +35,7 @@ internal sealed record DocxParagraph(
 {
     public DocxParagraphSpacingMode SpacingMode { get; init; }
     public DocxParagraphShading? Shading { get; init; }
+    public DocxHorizontalRule? HorizontalRule { get; init; }
     public bool HasParagraphBorders { get; init; }
     public DocxParagraphBorder? TextBoxTopBorder { get; init; }
     public DocxParagraphBorder? BottomBorder { get; init; }

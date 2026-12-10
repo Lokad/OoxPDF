@@ -512,6 +512,7 @@ internal sealed partial class DocxReader
     {
         return IsSupportedVmlImageElement(element, package, relationships) ||
             IsSupportedVmlTextBoxElement(element) || IsSupportedVmlArrowElement(element, token) ||
+            ReadVmlHorizontalRuleShape(element, token) is not null ||
             IsInertVmlDefinitionElement(element);
     }
 
