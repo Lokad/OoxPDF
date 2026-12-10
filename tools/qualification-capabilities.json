@@ -993,6 +993,7 @@
     "MemoryBudgetStagingRetainsCapacityThroughEmissionWithoutChangingPdf"
   ],
   "docx-vml-inline-content": [
+    "=DocxStandaloneVmlHorizontalRulesPaintInTheirParagraphSlots",
     "=DocxPositionedVmlTextBoxKeepsPictureAndParagraphsInItsOwnFrame",
     "=DocxVmlTextBoxesKeepIndependentFieldResults",
     "=DocxComputedSimpleFieldKeepsVmlStoryBetweenCachedPictures",

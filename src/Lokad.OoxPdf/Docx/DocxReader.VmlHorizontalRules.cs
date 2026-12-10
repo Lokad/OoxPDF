@@ -13,7 +13,8 @@ internal sealed partial class DocxReader
         if (shape.Name != VmlNamespace + "rect" || shape.HasElements ||
             shape.Parent is not { } pict || pict.Name != w + "pict" ||
             pict.Parent is not { } run || run.Name != w + "r" ||
-            run.Parent is not { } paragraph || paragraph.Name != w + "p" || paragraph.Parent?.Name != w + "body" ||
+            DocxSourceXml.FindStoredSourceOwner(run, token) is not { } paragraph || paragraph.Name != w + "p" ||
+            DocxSourceXml.FindStoredSourceOwner(paragraph, token, inlineContent: false)?.Name != w + "body" ||
             OoxXml.TrimXmlToken((string?)shape.Attribute(office + "hr")) is not ("t" or "true" or "1") ||
             OoxXml.TrimXmlToken((string?)shape.Attribute(office + "hrstd")) is not ("t" or "true" or "1") ||
             (string?)shape.Attribute(office + "hralign") != "center" ||
@@ -26,11 +27,13 @@ internal sealed partial class DocxReader
             (string?)shape.Attribute("style") is not { } style)
             return null;
 
-        // A legacy rule owns the blank paragraph slot. Mixed runs and grouped
-        // objects require ordinary inline drawing placement.
+        // The rule owns a blank paragraph slot. Read the stored content so
+        // bookmarks and editing containers leave the same visible owner.
         if (pict.Elements().Take(2).Count() != 1 ||
-            paragraph.Elements().Any(child => child.Name != w + "pPr" && (child.Name != w + "r" ||
-                child.Elements().Any(payload => payload.Name != w + "rPr" && payload != pict))))
+            DocxSourceXml.EnumerateStoredInlineContent(paragraph, token).Any(child =>
+                !(child.Parent == paragraph && child.Name == w + "pPr") &&
+                !IsTransparentDrawingBoundaryMarker(child) && (child.Name != w + "r" ||
+                    child.Elements().Any(payload => payload.Name != w + "rPr" && payload != pict))))
             return null;
 
         double? width = null;

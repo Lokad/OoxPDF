@@ -611,9 +611,22 @@ internal static class DocxImagesTests
                 "Both VML rules paint at their centered widths and keep a visible thickness.");
             TestAssert.Equal(0, page.Images.Count);
 
+            const string bookmarkStart = """<w:bookmarkStart w:id="7" w:name="Rule"/>""";
+            const string bookmarkEnd = """<w:bookmarkEnd w:id="7"/>""";
+            const string controlStart = "<w:sdt><w:sdtPr><w:richText/></w:sdtPr><w:sdtContent>";
+            const string controlEnd = "</w:sdtContent></w:sdt>";
+            string bookmarked = WrapRule(Rule("width:0;height:1.5pt"), bookmarkStart, bookmarkEnd);
+            string stored = """<w:customXml w:element="Rule" w:uri="urn:ooxpdf:test">""" +
+                WrapRule(Rule("width:300pt;height:.05pt"), controlStart, controlEnd) + "</w:customXml>";
+            var wrappedDiagnostics = new List<OoxPdfDiagnostic>();
+            PdfPage wrapped = Render(bookmarked, stored, wrappedDiagnostics);
+            TestAssert.Equal(0, wrappedDiagnostics.Count);
+            TestAssert.Equal(page.Content, wrapped.Content);
+
             var unsupported = new List<OoxPdfDiagnostic>();
             PdfPage control = Render(Rule("position:absolute;width:0;height:1.5pt"),
-                Rule("width:300pt;height:.05pt", extraRun: "<w:r><w:t>Mixed content</w:t></w:r>"), unsupported);
+                WrapRule(Rule("width:300pt;height:.05pt", extraRun: "<w:r><w:t>Mixed content</w:t></w:r>"),
+                    controlStart, controlEnd), unsupported);
             TestAssert.Equal("DOCX_UNSUPPORTED_VML", unsupported.Single().Id);
             TestAssert.True(!control.Content.Contains("468 1.5 re", StringComparison.Ordinal) &&
                 !control.Content.Contains("300 0.75 re", StringComparison.Ordinal),
@@ -623,6 +636,16 @@ internal static class DocxImagesTests
             PdfPage hidden = Render(Rule("width:0;height:1.5pt", runProperties: "<w:rPr><w:vanish/></w:rPr>"),
                 "<w:p/>", []);
             TestAssert.True(!hidden.Content.Contains("468 1.5 re", StringComparison.Ordinal), "Hidden run rules remain invisible.");
+            const string fieldStart = """
+                <w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>PAGE</w:instrText></w:r></w:p>
+                """;
+            const string fieldEnd = """
+                <w:p><w:r><w:fldChar w:fldCharType="separate"/><w:t>1</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>
+                """;
+            PdfPage inInstruction = Render(fieldStart + bookmarked + Rule("width:300pt;height:.05pt") + fieldEnd, "<w:p/>", []);
+            TestAssert.True(!inInstruction.Content.Contains("468 1.5 re", StringComparison.Ordinal) &&
+                !inInstruction.Content.Contains("300 0.75 re", StringComparison.Ordinal),
+                "A rule inside an instruction that spans paragraphs remains invisible.");
             var originals = PortableRenderingTests.ReadPaintedSourceLabels(empty, ["Above", "Between", "Below"]);
             var withRules = PortableRenderingTests.ReadPaintedSourceLabels(page, ["Above", "Between", "Below"]);
             for (int i = 0; i < originals.Count; i++)
@@ -652,6 +675,10 @@ internal static class DocxImagesTests
                 return renderer.RenderPagesAsync(document, messages.Add, default).ToBlockingEnumerable().Single();
             }
         }
+
+        static string WrapRule(string paragraph, string start, string end) =>
+            paragraph.Replace("<w:p>", "<w:p>" + start, StringComparison.Ordinal)
+                .Replace("</w:p>", end + "</w:p>", StringComparison.Ordinal);
 
         static string Rule(string style, string extraRun = "", string runProperties = "") => $$"""
             <w:p><w:r>{{runProperties}}<w:pict><v:rect style="{{style}}" o:hr="t" o:hrstd="t" o:hralign="center"

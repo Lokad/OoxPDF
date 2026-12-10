@@ -1314,7 +1314,7 @@ internal sealed partial class DocxReader
         {
             if (properties.Hidden != true)
             {
-                if (horizontalRule is null &&
+                if (horizontalRule is null && CurrentComplexField() is null &&
                     run.Element(WordprocessingNamespace + "pict")?.Element(VmlNamespace + "rect") is { } shape)
                     horizontalRule = ReadVmlHorizontalRuleShape(shape, cancellationToken);
                 return ReadInlineDrawings(run, styles, numbering, documentSettings, package, relationships,
