@@ -10523,6 +10523,7 @@
     "PortableRenderingStaticCellsPreserveMixedMathImagesAndCounters"
   ],
   "docx-source-text-advances": [
+    "PortableRenderingWordRunFitSharesWidthAndKeepsGlyphHeight",
     "DocxInlineCompositionSourceAdvances",
     "DocxOrdinaryKerning",
     "DocxPlainFootnoteKerning",

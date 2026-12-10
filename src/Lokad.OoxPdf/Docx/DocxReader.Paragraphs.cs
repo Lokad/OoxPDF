@@ -1234,9 +1234,11 @@ internal sealed partial class DocxReader
             {
                 if (runs.Count == firstRun + 1 && complexFieldStack.Count == 0 &&
                     resolvedParagraph.RightToLeft != true && effectiveRevisions.Count == 0 &&
-                    ReferenceEquals(run.Parent, paragraph) && paragraph.Parent?.Name == WordprocessingNamespace + "body" &&
                     runProperties?.Element(WordprocessingNamespace + "fitText") is { } fit &&
                     DocxRunFitSpec.Read(fit, WordprocessingNamespace) is { } spec &&
+                    ReferenceEquals(DocxSourceXml.FindStoredSourceOwner(run, cancellationToken), paragraph) &&
+                    DocxSourceXml.FindStoredSourceOwner(paragraph, cancellationToken, inlineContent: false)?.Name ==
+                        WordprocessingNamespace + "body" &&
                     run.Elements().All(child => child.Name == WordprocessingNamespace + "rPr" ||
                         child.Name == WordprocessingNamespace + "t"))
                 {

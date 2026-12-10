@@ -89,6 +89,8 @@ internal static partial class PortableRenderingTests
             var baseline = Render(false, true);
             var fitted = Render(true, true);
             var joined = Render(true, false);
+            var wrapped = Render(true, true, wrapStoredContent: true);
+            TestAssert.Equal(fitted.Content, wrapped.Content);
 
             var wideBefore = ReadPaintedSourceLabel(baseline, "HH:");
             var wideAfter = ReadPaintedSourceLabel(fitted, "HH:");
@@ -111,17 +113,23 @@ internal static partial class PortableRenderingTests
             AssertSamePaintOrigin(ReadPaintedSourceLabel(baseline, "UNTOUCHED")[0],
                 ReadPaintedSourceLabel(fitted, "UNTOUCHED")[0]);
 
-            PdfPage Render(bool fit, bool split) =>
+            PdfPage Render(bool fit, bool split, bool wrapStoredContent = false) =>
                 RenderAlignmentProbe(DocxInlineCompositionTests.ReadMutation("Composition/report", mode, false, false,
                     (xml, w, _) =>
                     {
                         var body = xml.Root!.Element(w + "body")!;
                         body.Elements().Where(element => element.Name != w + "sectPr").Remove();
-                        body.AddFirst(
-                            new XElement(w + "p", Run("HH", 720, 1), Run(":")),
-                            new XElement(w + "p", split ? new[] { Run("MMM", 480), Run("MMM", 480) } : [Run("MMMMMM", 480)],
-                                Run(";")),
-                            new XElement(w + "p", Run("UNTOUCHED")));
+                        var wide = Run("HH", 720, 1);
+                        var wideParagraph = new XElement(w + "p", wrapStoredContent
+                            ? new XElement(w + "sdt", new XElement(w + "sdtPr", new XElement(w + "richText")),
+                                new XElement(w + "sdtContent", wide))
+                            : wide, Run(":"));
+                        var narrowParagraph = new XElement(w + "p",
+                            split ? new[] { Run("MMM", 480), Run("MMM", 480) } : [Run("MMMMMM", 480)], Run(";"));
+                        body.AddFirst(wideParagraph, wrapStoredContent
+                            ? new XElement(w + "customXml", new XAttribute(w + "element", "Fitted"),
+                                new XAttribute(w + "uri", "urn:ooxpdf:test"), narrowParagraph)
+                            : narrowParagraph, new XElement(w + "p", Run("UNTOUCHED")));
 
                         XElement Run(string text, int? twips = null, int? id = null) =>
                             new(w + "r", new XElement(w + "rPr",
