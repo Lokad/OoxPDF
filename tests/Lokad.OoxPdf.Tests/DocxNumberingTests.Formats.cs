@@ -12,6 +12,9 @@ internal static partial class DocxNumberingTests
     public static void DocxSymbolMinusBulletPaintsPortableUnicodeWithoutChangingSource() =>
         AssertLegacyBulletPaintsPortableUnicode("\uF02D", "\u2212", "Symbol", "Wingdings");
 
+    public static void DocxSymbolRoundBulletPaintsPortableUnicodeWithoutChangingSource() =>
+        AssertLegacyBulletPaintsPortableUnicode("\uF0B7", "\u2022", "Symbol", "Wingdings");
+
     public static void DocxWingdingsCheckBulletPaintsPortableUnicodeWithoutChangingSource() =>
         AssertLegacyBulletPaintsPortableUnicode("\uF0FC", "\u2713", "Wingdings", "Symbol");
 

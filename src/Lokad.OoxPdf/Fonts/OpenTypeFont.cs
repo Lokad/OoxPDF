@@ -8,8 +8,7 @@ internal sealed partial class OpenTypeFont
     private readonly byte[] bytes;
     private readonly Dictionary<string, TableRecord> tables;
     private readonly CmapFormat? cmap;
-    private readonly char legacySymbolUnicode;
-    private readonly ushort legacySymbolGlyph;
+    private readonly bool usesWindowsSymbolCmap;
     private readonly ushort[] advances;
     private readonly IReadOnlyDictionary<uint, short> kerningPairs;
     private readonly OpenTypeMathScriptStyles mathScriptStyles;
@@ -40,12 +39,7 @@ internal sealed partial class OpenTypeFont
         Hhea = hhea;
         Post = post;
         this.cmap = cmap;
-        if (usesWindowsSymbolCmap)
-        {
-            var (encoded, unicode) = LegacySymbolEncoding.GetMapping(familyName);
-            legacySymbolUnicode = unicode;
-            if (encoded != '\0') legacySymbolGlyph = cmap?.Map(encoded, bytes) ?? 0;
-        }
+        this.usesWindowsSymbolCmap = usesWindowsSymbolCmap;
         this.advances = advances;
         this.kerningPairs = kerningPairs;
         this.mathScriptStyles = mathScriptStyles;
@@ -481,8 +475,15 @@ internal sealed partial class OpenTypeFont
     public ushort MapCodePoint(int codePoint)
     {
         ushort glyph = cmap?.Map(codePoint, bytes) ?? 0;
-        if (glyph == 0 && codePoint == legacySymbolUnicode)
-            glyph = legacySymbolGlyph;
+        if (glyph == 0 && usesWindowsSymbolCmap && cmap is { } symbolCmap)
+        {
+            foreach (var (encoded, unicode) in LegacySymbolEncoding.GetMappings(FamilyName))
+            {
+                if (codePoint != unicode) continue;
+                glyph = symbolCmap.Map(encoded, bytes);
+                break;
+            }
+        }
         // A nonzero cmap result is coverage only when the declared glyph exists.
         // Keep malformed mappings on the same diagnosed fallback path as missing ones.
         return glyph < GlyphCount ? glyph : (ushort)0;

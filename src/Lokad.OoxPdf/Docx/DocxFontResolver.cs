@@ -28,8 +28,9 @@ internal static class DocxFontResolver
         DocxEffectiveRunProperties effective = run.EffectiveProperties;
         var (family, theme, preferTheme) = SelectSlot(effective.Fonts, effective.FontFamily, DocxFontSlot.HighAnsi);
         if (effective.ForceComplexScript || preferTheme && theme is not null) return null;
-        var (encoded, unicode) = LegacySymbolEncoding.GetMapping(family);
-        return unicode != '\0' && marker == encoded ? unicode : null;
+        foreach (var (encoded, unicode) in LegacySymbolEncoding.GetMappings(family))
+            if (marker == encoded) return unicode;
+        return null;
     }
 
     public static bool SameTypefaceSelection(DocxRunFonts fonts, string? fontFamily, DocxFontSlot left, DocxFontSlot right)
