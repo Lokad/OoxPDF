@@ -162,6 +162,8 @@ or sits alone on the line after a terminal soft break.
   the textbox text stays in body flow.
   Fixed, unpainted floating textboxes with zero insets can paint an isolated
   opening paragraph rule and reserve its spacing inside the box.
+  Centered standard VML rules in blank body paragraphs paint across their
+  authored width or the available line width when the source width is zero.
   Anchored VML shapes inside text boxes and footnotes can be omitted.
   Plain DrawingML inline picture frames use whole-twip heights for line fit and
   paint. Pictures with missing media keep their layout space.
