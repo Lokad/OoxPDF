@@ -58,7 +58,7 @@ internal sealed partial class DocxLayoutEngine
         DocxPageNumber page, bool justifySpaces, CancellationToken token, int? explicitBreakIndex,
         out bool exceedsCapacity, DocxWrappedTextLine[]? startingLines = null, int startingLineIndex = 0,
         double consumedBefore = 0d, bool terminalFootnoteBand = false, double? outgoingHiddenAnchorHeight = null,
-        bool keepFirstColumn = false)
+        bool keepFirstColumn = false, bool closesWithTerminalMark = false)
     {
         exceedsCapacity = false;
         if (!(availableDepth > 0d)) return null;
@@ -69,6 +69,7 @@ internal sealed partial class DocxLayoutEngine
         double after = 0d;
         DocxParagraph? previous = null;
         double breakAdvance = 0d;
+        double trailingBreakAdvance = 0d;
         for (int index = start; index < end; index++)
         {
             token.ThrowIfCancellationRequested();
@@ -128,12 +129,16 @@ internal sealed partial class DocxLayoutEngine
             if (!resumesMeasuredParagraph) depth += spacing.AppliedBeforeSpacing;
             var profile = ResolveLineHeightProfile(paragraph, size, measurer);
             bool useLineMetrics = UsesBodyTextLineMetrics(paragraph, profile, measurer);
+            bool endsWithEmptyBreakLine = closesWithTerminalMark && index == end - 1 &&
+                lines.Length > 1 && lines[^1].Text.Length == 0 &&
+                paragraph.Runs.LastOrDefault(run => !run.EffectiveProperties.Hidden && run.Text.Length != 0)?.Text.EndsWith('\n') == true;
             for (int line = firstLine; line < lines.Length; line++)
             {
                 token.ThrowIfCancellationRequested();
                 int retainedLines = line - firstLine;
                 int remainingLines = lines.Length - firstLine;
-                if (explicitBreakIndex is null && retainedLines != 0 &&
+                bool trailingBreakLine = endsWithEmptyBreakLine && line == lines.Length - 1;
+                if (explicitBreakIndex is null && retainedLines != 0 && !trailingBreakLine &&
                     !DocxParagraphFragmentPolicy.HasOneLineHead(paragraph, remainingLines, retainedLines) &&
                     !DocxParagraphFragmentPolicy.HasOneLineTail(paragraph, remainingLines, retainedLines))
                     cuts.Add((index, line, depth, 0d, 0d));
@@ -143,6 +148,7 @@ internal sealed partial class DocxLayoutEngine
                 double advance = ResolveBodyGridAdvance(ResolveWrappedBodyLineProfile(paragraph, profile, size, lines[line],
                     measurer, useLineMetrics).Profile.LineHeight, paragraph.CharacterGridLinePitch);
                 if (!double.IsFinite(advance) || advance <= 0d) return null;
+                if (trailingBreakLine) trailingBreakAdvance = advance;
                 depth += advance;
                 lineDepth += advance;
                 // Regardless of a column owner's leading/trailing spacing,
@@ -168,10 +174,16 @@ internal sealed partial class DocxLayoutEngine
         foreach (var cut in cuts)
         {
             token.ThrowIfCancellationRequested();
-            double occupied = Math.Max(cut.LeftDepth + cut.LeftAfter, depth - cut.LeftDepth + cut.RightSpacingAdjustment + after);
-            if (!double.IsFinite(occupied) || occupied > lowestDepth) continue;
+            double leftDepth = cut.LeftDepth + cut.LeftAfter;
+            double rightDepth = depth - cut.LeftDepth + cut.RightSpacingAdjustment + after;
+            double occupied = Math.Max(leftDepth, rightDepth);
+            if (!double.IsFinite(occupied) || occupied > availableDepth) continue;
+            // A terminal wrap line takes up space in its column. The split
+            // balances the content before that line.
+            double balancedDepth = Math.Max(leftDepth, rightDepth - trailingBreakAdvance);
+            if (balancedDepth > lowestDepth) continue;
             // Fill the earlier column when two legal cuts need equal capacity.
-            lowestDepth = occupied;
+            lowestDepth = balancedDepth;
             chosen = (cut.Block, cut.Line);
         }
         if (chosen is { } split) return new(end, split.Block, split.Line, paragraphs);

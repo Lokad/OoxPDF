@@ -2476,7 +2476,7 @@ internal sealed partial class DocxLayoutEngine
             if (document.Settings.NoColumnBalance || textMeasurer is null || ResolveBodyWrapBands() is not null ||
                 incoming.ColumnFrames is not [var left, var right] || left.Width != right.Width ||
                 FindContinuousColumnEnd(firstSourceBlockIndex) is not { } closing ||
-                !CanCloseBalancedColumnBand(closing.Following, keepsStaticStories: false))
+                !ResolveBalancedColumnClose(closing.Following, keepsStaticStories: false).IsSupported)
                 return null;
 
             double available = top - CurrentFrameBottom();
@@ -2562,14 +2562,30 @@ internal sealed partial class DocxLayoutEngine
             return null;
         }
 
-        bool CanCloseBalancedColumnBand(DocxEffectiveSectionSettings following, bool keepsStaticStories)
+        bool CanKeepTerminalColumnMark(int boundaryIndex, DocxPageGeometry next) =>
+            useSourceSectionStarts && paragraphSpacingScale == 1d && !hasNormalNotes && page.ColumnFrames.Count > 1 &&
+            boundaryIndex == document.BodyElements.Count - 2 &&
+            document.BodyElements[boundaryIndex] is DocxSectionBreakElement
+                { Revisions.Count: 0, TypeValue: null or DocxSectionBreakType.NextPage or DocxSectionBreakType.Continuous } &&
+            document.BodyElements[boundaryIndex + 1] is DocxParagraphElement
+                { Paragraph: { Hyperlinks.Count: 0, BookmarkAnchors.Count: 0, DrawingOwners.Count: 0,
+                    Shading: null, HasParagraphBorders: false, PropertyRevision: null } mark } terminal &&
+            IsMeasuredColumnParagraph(terminal) && DocxInlineLineGeometry.HasOnlyUnpaintedSpaces(mark) &&
+            next.PageSettings is { PageNumberStart: null, TitlePage: not true } &&
+            page.PageSettings.PageNumberFormat == next.PageSettings.PageNumberFormat &&
+            !HasStaticSectionContent(page.PageSettings) && !HasStaticSectionContent(next.PageSettings) &&
+            HasMatchingSectionBodyFrames(page, next, document);
+
+        (bool IsSupported, bool KeepsTerminalMark) ResolveBalancedColumnClose(DocxEffectiveSectionSettings following,
+            bool keepsStaticStories, int? end = null)
         {
             var next = ResolveSectionGeometry(document, following, reserveMarkupMargin,
                 retuneReserveToPrintScale, reservePrintScale, pages.Count + 1);
-            return next.ColumnFrames.Count == 1 && HasMatchingSectionPageBox(page, next) &&
+            if (end is int boundary && CanKeepTerminalColumnMark(boundary, next)) return (true, true);
+            return (next.ColumnFrames.Count == 1 && HasMatchingSectionPageBox(page, next) &&
                 next.PageSettings.PageNumberStart is null && page.PageSettings.PageNumberFormat == next.PageSettings.PageNumberFormat &&
                 (keepsStaticStories ? HasMatchingStaticFrames(page.PageSettings, next.PageSettings,
-                    CurrentPageNumber(), pageSectionFirstPageNumber) : !HasStaticSectionContent(next.PageSettings));
+                    CurrentPageNumber(), pageSectionFirstPageNumber) : !HasStaticSectionContent(next.PageSettings)), false);
         }
 
         bool CanStreamPlainColumnSections(int start, int end)
@@ -2595,15 +2611,17 @@ internal sealed partial class DocxLayoutEngine
                 return;
 
             lastStreamBalancePage = pages.Count;
-            if (ResolveFollowingSectionSettings(end) is not { } following ||
-                !CanCloseBalancedColumnBand(following, keepsStaticStories: true))
-                return;
+            if (ResolveFollowingSectionSettings(end) is not { } following) return;
+            var close = ResolveBalancedColumnClose(following, keepsStaticStories: true, end);
+            if (!close.IsSupported) return;
+
             double top = ResolvePageStartCursor();
             // The body loop already wrapped the current paragraph and applied any
             // before-spacing. The new sheet owns only the still unconsumed lines.
             var plan = MeasureBalancedColumnPlan(document.BodyElements, sourceBlockIndex, end, left.Width,
                 top - CurrentFrameBottom(), textMeasurer, defaultTabStopPoints, CurrentPageNumber(),
-                document.Settings.CompatibilityMode == 15, cancellationToken, null, out _, lines, lineIndex, top - cursorY);
+                document.Settings.CompatibilityMode == 15, cancellationToken, null, out _, lines, lineIndex, top - cursorY,
+                closesWithTerminalMark: close.KeepsTerminalMark);
             if (plan is null) return;
 
             balancedColumnPlan = plan;
@@ -2875,6 +2893,17 @@ internal sealed partial class DocxLayoutEngine
             cursorY = bottom;
         }
 
+        // A page can begin in columns at the document start as well as after
+        // a section turn. Measure a compatible terminal close on that page.
+        if (page.ColumnFrames is [var initialLeft, var initialRight] && initialLeft.Width == initialRight.Width &&
+            paragraphSpacingScale == 1d && useSourceSectionStarts && !hasNormalNotes &&
+            !document.Settings.NoColumnBalance && textMeasurer is not null &&
+            FindContinuousColumnEnd(0) is { ExplicitBreak: null } terminalClose &&
+            CanKeepTerminalColumnMark(terminalClose.End, ResolveSectionGeometry(document, terminalClose.Following,
+                reserveMarkupMargin, retuneReserveToPrintScale, reservePrintScale, 1)) &&
+            CanStreamPlainColumnSections(0, terminalClose.End))
+            streamedColumnEnd = terminalClose.End;
+
         for (int elementIndex = 0; elementIndex < document.BodyElements.Count; elementIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -3008,7 +3037,9 @@ internal sealed partial class DocxLayoutEngine
                             // Each physical page has one paper size.
                             boundaryType = DocxSectionBreakType.NextPage;
                         }
-                        else if (balancedColumnPlan?.EndBlockIndex == elementIndex)
+                        else if (balancedColumnPlan?.EndBlockIndex == elementIndex ||
+                            continuousColumnBand is null && activeColumnIndex == 0 && HasPageContent() &&
+                            ResolveBodyWrapBands() is null && CanKeepTerminalColumnMark(elementIndex, nextGeometry))
                         {
                             boundaryType = followingType;
                             admitBoundary = true;
@@ -3206,7 +3237,7 @@ internal sealed partial class DocxLayoutEngine
                         !hasNormalNotes && !document.Settings.NoColumnBalance && textMeasurer is not null &&
                         page.ColumnFrames is [var first, var second] && first.Width == second.Width &&
                         FindContinuousColumnEnd(elementIndex + 1) is { ExplicitBreak: null } closing &&
-                        CanCloseBalancedColumnBand(closing.Following, keepsStaticStories: true) &&
+                        ResolveBalancedColumnClose(closing.Following, keepsStaticStories: true, closing.End).IsSupported &&
                         CanStreamPlainColumnSections(elementIndex + 1, closing.End))
                         streamedColumnEnd = closing.End;
                 }

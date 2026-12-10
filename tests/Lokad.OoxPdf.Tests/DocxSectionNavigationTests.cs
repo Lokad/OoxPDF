@@ -398,6 +398,70 @@ internal static class DocxSectionNavigationTests
         }
     }
 
+    public static void DocxPageStartedColumnsBalanceBeforeAnEmptyContinuousSection()
+    {
+        foreach (var mode in Modes)
+        {
+            var balanced = Layout(mode, "continuous").Pages.Single();
+            var lines = balanced.Items.OfType<DocxTextLineLayout>().Where(line => line.Text.StartsWith("Page", StringComparison.Ordinal))
+                .ToDictionary(line => line.Text.TrimEnd()[^1]);
+            TestAssert.Equal(6, lines.Count);
+            foreach (char label in "125")
+                TestAssert.Equal(balanced.ColumnFrames[0].X, lines[label].X);
+            foreach (char label in "346")
+                TestAssert.Equal(balanced.ColumnFrames[1].X, lines[label].X);
+            var mark = (DocxTextLineLayout)balanced.Items[^1];
+            TestAssert.True(string.IsNullOrWhiteSpace(mark.Text) && mark.X == balanced.ColumnFrames[0].X &&
+                mark.BaselineY < lines['6'].BaselineY, "The terminal mark follows the balanced region in the first column.");
+            var completedBand = balanced.ContinuousColumnBands.Single(band => band.Contains(lines['6'].SourceBlockIndex));
+            TestAssert.True(completedBand.Contains(lines['1'].SourceBlockIndex) &&
+                !completedBand.Contains(mark.SourceBlockIndex) &&
+                balanced.ContinuousColumnBands.Any(band => band.Contains(mark.SourceBlockIndex)),
+                "The balanced labels and terminal mark retain their respective section bands.");
+
+            var sequential = Layout(mode, "continuous", noBalance: true).Pages.Single();
+            TestAssert.True(sequential.Items.OfType<DocxTextLineLayout>().All(line => line.X == sequential.ColumnFrames[0].X),
+                "The empty compatible section stays on the page with column balancing disabled.");
+            TestAssert.Equal(2, Layout(mode, "nextPage").Pages.Count);
+            TestAssert.Equal(2, Layout(mode, "continuous", finalHeight: 16000).Pages.Count);
+        }
+
+        static DocxLayout Layout(OoxPdfDocxMarkupMode mode, string type, bool noBalance = false, int finalHeight = 15840)
+        {
+            XElement Section(int height, string? start = null) => new(W + "sectPr",
+                start is null ? null : new XElement(W + "type", new XAttribute(W + "val", start)),
+                new XElement(W + "pgSz", new XAttribute(W + "w", 12240), new XAttribute(W + "h", height)),
+                new XElement(W + "pgMar", new XAttribute(W + "top", 1440), new XAttribute(W + "bottom", 1440),
+                    new XAttribute(W + "left", 1440), new XAttribute(W + "right", 1440)),
+                new XElement(W + "cols", new XAttribute(W + "num", 2), new XAttribute(W + "space", 720)));
+            XElement Tabs() => new(W + "tabs", new XElement(W + "tab", new XAttribute(W + "val", "right"),
+                new XAttribute(W + "leader", "dot"), new XAttribute(W + "pos", 4306)));
+            XElement Label(char number) => new(W + "r", new XElement(W + "t", "Page"), new XElement(W + "tab"), new XElement(W + "t", number));
+            XElement Paragraph(XElement? section, params XElement[] runs) =>
+                new(W + "p", new XElement(W + "pPr", Tabs(), section), runs);
+            var parts = new Dictionary<string, string>
+            {
+                ["[Content_Types].xml"] = TestFixtures.DocxContentTypes,
+                ["_rels/.rels"] = TestFixtures.DocxPackageRelationships,
+                ["word/_rels/document.xml.rels"] = """
+                    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                      <Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                    </Relationships>
+                    """,
+                ["word/settings.xml"] = new XElement(W + "settings", noBalance ?
+                    new XElement(W + "compat", new XElement(W + "noColumnBalance")) : null).ToString(SaveOptions.DisableFormatting),
+                ["word/document.xml"] = new XElement(W + "document", new XElement(W + "body",
+                    Paragraph(null, Label('1')), Paragraph(null, Label('2'), new XElement(W + "r", new XElement(W + "br")), Label('5')),
+                    Paragraph(null, Label('3')), Paragraph(null, Label('4')),
+                    Paragraph(Section(15840), Label('6'), new XElement(W + "r", new XElement(W + "br"))),
+                    Paragraph(null), Section(finalHeight, type))).ToString(SaveOptions.DisableFormatting)
+            };
+            using var input = TestFixtures.CreateZipPackage(parts);
+            return new DocxLayoutEngine(OoxPdfDocxMarkupGeometryMode.PreserveDocumentLayout)
+                .Create(DocxTests.ReadDocx(input, mode), new DocxTests.FamilyWidthTextMeasurer(), default);
+        }
+    }
+
     public static void DocxBalancedColumnsKeepIncomingColumnBreakMarks()
     {
         foreach (var mode in Modes)
