@@ -3025,8 +3025,7 @@ internal static class DocxGlyphlessAnchorTests
             TestAssert.Equal(top, Paint("inside", "paragraph", controlStart, controlEnd));
             TestAssert.Equal(top, Paint("outside", "paragraph", metadataStart, metadataEnd));
             TestAssert.Equal(top, Paint("inside", "paragraph", metadataStart + controlStart, controlEnd + metadataEnd));
-            TestAssert.True(!Paint("inside", "page").Contains("144 24 re f", StringComparison.Ordinal),
-                "Page-relative alignment still needs its own reference geometry.");
+            TestAssert.DoesNotContain("144 24 re f", Paint("inside", "margin"));
 
             string Paint(string alignment, string relativeFrom, string prefix = "", string suffix = "")
             {
@@ -3039,6 +3038,34 @@ internal static class DocxGlyphlessAnchorTests
                 return RenderFrameBody(body, 15840, resolver, mode, geometry).Single().Content;
             }
         }
+    }
+
+    public static void DocxUnwrappedBodyRectanglesUseFacingPageEdges()
+    {
+        var resolver = new PortableRenderingTests.PinnedResolver();
+        foreach (var (mode, geometry) in Views())
+        {
+            var diagnostics = new List<OoxPdfDiagnostic>();
+            var pages = RenderFrameBody(Page("First owner") + Paragraph("Second sheet", "<w:pageBreakBefore/>") + Page("Second owner"),
+                15840, resolver, mode, geometry, diagnosticSink: diagnostics.Add, headerDistance: 654, footerDistance: 824);
+            TestAssert.Equal(2, pages.Length);
+            TestAssert.Contains("36 751.65 144 24 re f", pages[0].Content);
+            TestAssert.Contains("196 20.6 144 24 re f", pages[0].Content);
+            TestAssert.Contains("36 20.6 144 24 re f", pages[1].Content);
+            TestAssert.Contains("196 751.65 144 24 re f", pages[1].Content);
+            TestAssert.Equal(1, FindLabel(pages, "First owner").Page);
+            TestAssert.Equal(2, FindLabel(pages, "Second owner").Page);
+            TestAssert.True(diagnostics.All(diagnostic => diagnostic.Id != "DOCX_UNSUPPORTED_FLOATING_DRAWING"),
+                "Both facing alignments have page-owned paint in each view.");
+        }
+
+        static string Page(string label) =>
+            $"<w:p><w:r><w:t>{label}</w:t></w:r>{Rectangle("inside", 0)}{Rectangle("outside", 160)}</w:p>";
+
+        static string Rectangle(string alignment, int x) =>
+            OwnerRectangle(24, false, "<wp:wrapNone/>", horizontalOffset: x)
+                .Replace("""relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset>""",
+                    $"""relativeFrom="page"><wp:align>{alignment}</wp:align>""", StringComparison.Ordinal);
     }
 
     public static void DocxHiddenMarkRectangleKeepsItsFrameWithoutConsumingAFlowLine()
@@ -4320,8 +4347,10 @@ internal static class DocxGlyphlessAnchorTests
     private static PdfPage[] RenderFrameBody(string body, int height, IFontResolver resolver, OoxPdfDocxMarkupMode mode,
         OoxPdfDocxMarkupGeometryMode geometry, string? compatibility = null, int columns = 1,
         Action<OoxPdfDiagnostic>? diagnosticSink = null, int width = 12240, int margin = 720, int columnGap = 720,
-        string? runStyles = null, bool continuousFinalSection = false)
+        string? runStyles = null, bool continuousFinalSection = false, int? headerDistance = null, int? footerDistance = null)
     {
+        string header = headerDistance is int h ? $" w:header=\"{h}\"" : "";
+        string footer = footerDistance is int f ? $" w:footer=\"{f}\"" : "";
         string sectionType = continuousFinalSection ? """<w:type w:val="continuous"/>""" : string.Empty;
         string columnSetup = columns == 1 ? "" : $"""<w:cols w:num="{columns}" w:space="{columnGap}"/>""";
         var parts = new Dictionary<string, string>
@@ -4332,7 +4361,7 @@ internal static class DocxGlyphlessAnchorTests
                 <w:document xmlns:w="{OoxNamespaces.WordprocessingNamespace}"><w:body>
                   {body}
                   <w:sectPr>{sectionType}<w:pgSz w:w="{width}" w:h="{height}"/>
-                    <w:pgMar w:top="{margin}" w:bottom="{margin}" w:left="{margin}" w:right="{margin}"/>
+                    <w:pgMar w:top="{margin}" w:bottom="{margin}" w:left="{margin}" w:right="{margin}"{header}{footer}/>
                     {columnSetup}
                   </w:sectPr>
                 </w:body></w:document>

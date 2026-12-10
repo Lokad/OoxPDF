@@ -1493,6 +1493,17 @@ internal sealed partial class DocxLayoutEngine
                 DocxFloatingDrawing.IsSupportedTextRelativePercentageOffset(verticalRelativeFrom, drawing.VerticalOffsetFraction, horizontal: false));
         DocxAnchorReferenceFrame? verticalReference = ResolveVerticalReferenceFrame(
             verticalRelativeFrom, anchorPage, anchorPageIndex, paragraphReferenceBounds ?? sourceBlock, hasLineOffset ? textFrame : null);
+        if (drawing.AnchorAlignmentEffectExtentPoints is not null &&
+            DocxFloatingDrawing.IsPageFacingVerticalAlignment(verticalRelativeFrom, verticalAlign) &&
+            anchorPageIndex is int facingPage && anchorPage is { } sheet)
+        {
+            // The facing edge follows the physical sheet. The measured Word
+            // page-relative inset is half the corresponding header or footer distance.
+            bool alignsTop = (facingPage % 2 == 0) == (verticalAlign == "inside");
+            verticalAlign = alignsTop ? "top" : "bottom";
+            verticalReference = new DocxAnchorReferenceFrame(
+                sheet.Height - ResolveHeaderDistance(sheet) / 2d, ResolveFooterDistance(sheet) / 2d);
+        }
         if (useCellContentEdge && drawing.IsCellSquareWrapRectangle && horizontalAlign == "right" &&
             bodyCellAnchor is { Cell: { } squareCell })
             verticalReference = new(squareCell.Y + squareCell.Height - ResolveTableCellTopBorderContentInset(squareCell.Cell, paragraphSpacingScale),

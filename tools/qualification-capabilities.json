@@ -19480,6 +19480,7 @@
     "=DocxForegroundBodyRectangleKeepsItsOwnerAndFollowingLine",
     "=DocxUnwrappedBodyRectanglesAlignTheirEffectBounds",
     "=DocxUnwrappedBodyRectanglesUseParagraphTopForFacingVerticalAlignment",
+    "=DocxUnwrappedBodyRectanglesUseFacingPageEdges",
     "=DocxOpeningBodyRectanglesWrapTheSameParagraphTogether",
     "=DocxDropCapUsesItsAuthoredBaselineAndSharesBodyWrap",
     "=DocxSideBodyRectangleMovesItsOwnerAndPreservesFollowingWrap",

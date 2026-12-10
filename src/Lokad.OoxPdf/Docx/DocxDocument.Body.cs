@@ -65,6 +65,9 @@ internal sealed record DocxFloatingDrawing(
     internal static string? ResolveUnwrappedVerticalAlignment(string? reference, string? alignment) =>
         reference == "paragraph" && alignment is ("inside" or "outside") ? "top" : alignment;
 
+    internal static bool IsPageFacingVerticalAlignment(string? reference, string? alignment) =>
+        reference == "page" && alignment is "inside" or "outside";
+
     public static bool SupportsFacingPageHorizontalAlignment(string? reference) => reference is "page" or "margin" or "column";
 
     public IReadOnlyList<DocxRevisionInfo> Revisions { get; init; } = [];

@@ -955,7 +955,8 @@ internal sealed partial class DocxReader
             string? align = OoxXml.TrimXmlToken((string?)position?.Element(wp + "align"));
             if (align is not null)
                 return horizontalAxis ? align is "left" or "center" or "right" or "inside" or "outside" :
-                    DocxFloatingDrawing.ResolveUnwrappedVerticalAlignment(reference, align) is "top" or "center" or "bottom";
+                    DocxFloatingDrawing.ResolveUnwrappedVerticalAlignment(reference, align) is "top" or "center" or "bottom" ||
+                    DocxFloatingDrawing.IsPageFacingVerticalAlignment(reference, align);
             return ReadPercentageOffset(position) is not null ||
                 OoxUnits.ReadCoordinateEmus((string?)position?.Element(wp + "posOffset")) is not null;
         }

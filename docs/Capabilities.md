@@ -125,6 +125,9 @@ or sits alone on the line after a terminal soft break.
   An otherwise supported direct inline rectangle in body text is omitted
   with `DOCX_UNSUPPORTED_INLINE_RECTANGLE_EFFECT` when it has an unsupported
   DrawingML effect list.
+  Plain no-wrap body rectangles support page-relative inside and outside
+  alignment using physical sheet parity. Edge clearance uses half the
+  corresponding header or footer distance and is approximate.
 - Direct table properties override styles. The first row can supply preferred
   width, indent and layout to a standalone table. Supported rows and nested
   tables continue at measured boundaries. A height without a rule is a minimum.
